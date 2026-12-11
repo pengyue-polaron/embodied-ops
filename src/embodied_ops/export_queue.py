@@ -14,6 +14,7 @@ Both OpenArm and Galaxea A1 use the same two-stage collection architecture:
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import json
 import os
@@ -21,7 +22,7 @@ import re
 import signal
 import subprocess
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic, sleep
@@ -369,6 +370,87 @@ class IdleExportWorker:
                 proc.wait()
 
 
+def run_export_job(
+    *,
+    data_root: Path,
+    recording: Path,
+    exporter: Callable[[Path, dict[str, Any]], dict[str, Any]],
+    busy_exceptions: tuple[type[BaseException], ...] = (CollectionExportBusy,),
+    error_handlers: Sequence[
+        tuple[type[BaseException], Callable[[BaseException], dict[str, Any]]]
+    ] = (),
+    on_complete: Callable[[Path, dict[str, Any]], None] | None = None,
+) -> dict[str, Any] | None:
+    """Execute one queued raw-recording export and persist its structured result."""
+    root = recordings_root(data_root).resolve()
+    resolved = Path(recording).resolve(strict=True)
+    pending_resolved = {item.resolve() for item in pending_exports(data_root)}
+    if resolved.parent.parent != root or resolved not in pending_resolved:
+        return None
+    target = export_result_path(data_root, resolved.name)
+    manifest = json.loads((resolved / MANIFEST_NAME).read_text(encoding="utf-8"))
+    report: dict[str, Any] | None = None
+    try:
+        report = exporter(resolved, manifest)
+    except busy_exceptions:
+        return None
+    except Exception as exc:
+        for exc_type, handler in error_handlers:
+            if isinstance(exc, exc_type):
+                report = handler(exc)
+                break
+        if report is None:
+            report = {"state": "failed", "detail": str(exc)}
+    record = {
+        "bag_id": manifest["bag_id"],
+        "experiment": manifest["experiment"],
+        **report,
+    }
+    write_queue_file(target, record)
+    if on_complete is not None:
+        on_complete(resolved, record)
+    return record
+
+
+def run_export_cli(
+    *,
+    description: str | None,
+    load_config: Callable[[Path], Any],
+    data_root_for: Callable[[Any], Path],
+    run_job_fn: Callable[[Any, Path], Any],
+    default_config: Path | None = None,
+    nice_increment: int = 5,
+    argv: Sequence[str] | None = None,
+) -> int:
+    """Shared CLI runner for ``--config`` / ``--job`` / ``--enqueue`` background export modules."""
+    parser = argparse.ArgumentParser(description=description)
+    if default_config is not None:
+        parser.add_argument("--config", type=Path, default=default_config)
+    else:
+        parser.add_argument("--config", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--job", type=Path, help=argparse.SUPPRESS)
+    mode.add_argument("--enqueue", type=Path, help="queue a previously saved recording")
+    args = parser.parse_args(argv)
+    config = load_config(args.config)
+    data_root = data_root_for(config)
+    if args.enqueue:
+        enqueue_saved_recording(data_root, args.enqueue)
+        return 0
+    if nice_increment > 0:
+        try:
+            os.nice(nice_increment)
+        except OSError:
+            pass
+    try:
+        jobs = [args.job] if args.job else pending_exports(data_root)
+        for item in jobs:
+            run_job_fn(config, item)
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
 __all__ = [
     "CollectionExportBusy",
     "IdleExportWorker",
@@ -387,6 +469,8 @@ __all__ = [
     "pending_exports",
     "raw_recordings",
     "recordings_root",
+    "run_export_cli",
+    "run_export_job",
     "sync_path",
     "write_queue_file",
 ]

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import html
 import mimetypes
+import re
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -52,6 +54,36 @@ class WorkspaceConfig:
     csp_extra_directives: str | None = None
 
 
+def _monogram_for_robot(robot_id: str, title: str) -> str:
+    """Derive a crisp 2-character badge label from robot_id/title (e.g. OA, A1, G1)."""
+    tokens = [tok for tok in re.split(r"[\s_\-]+", title.strip()) if tok]
+    if tokens and len(tokens[-1]) <= 2 and any(ch.isdigit() for ch in tokens[-1]):
+        return tokens[-1].upper()
+    if len(tokens) >= 2:
+        return (tokens[0][0] + tokens[1][0]).upper()
+    if tokens:
+        camel = re.findall(r"[A-Z][a-z0-9]*", tokens[0])
+        if len(camel) >= 2:
+            return (camel[0][0] + camel[1][0]).upper()
+        return tokens[0][:2].upper()
+    cleaned = re.sub(r"[^A-Za-z0-9]", "", robot_id)
+    return (cleaned[:2] or "EO").upper()
+
+
+def _default_favicon_svg(robot_id: str, title: str) -> bytes:
+    label = html.escape(_monogram_for_robot(robot_id, title))
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect x="2" y="2" width="60" height="60" rx="14" fill="#18181b" stroke="#3f3f46" stroke-width="2.5"/>'
+        '<circle cx="50" cy="14" r="4.5" fill="#10b981"/>'
+        f'<text x="32" y="42" text-anchor="middle" fill="#fafafa" '
+        'font-family="ui-sans-serif,system-ui,-apple-system,sans-serif" '
+        f'font-size="26" font-weight="700" letter-spacing="-0.5">{label}</text>'
+        "</svg>"
+    )
+    return svg.encode("utf-8")
+
+
 def _json_error(status: int, message: str) -> web.Response:
     return web.json_response({"error": message}, status=status, headers=_NO_STORE)
 
@@ -59,6 +91,8 @@ def _json_error(status: int, message: str) -> web.Response:
 async def _read_json_object(request: web.Request) -> JsonObject:
     try:
         payload = await request.json()
+    except web.HTTPException:
+        raise
     except Exception as exc:
         raise ValueError("Request body must be valid JSON") from exc
     if not isinstance(payload, dict):
@@ -168,14 +202,23 @@ def create_workspace_app(
             )
         return web.json_response(full, headers=_NO_STORE)
 
+    default_favicon = _default_favicon_svg(
+        config.capabilities.robot_id,
+        config.capabilities.title,
+    )
+
     async def _favicon(_request: web.Request) -> web.StreamResponse:
         if config.favicon_path is not None and config.favicon_path.is_file():
             return web.FileResponse(config.favicon_path)
-        for name in ("favicon.ico", "favicon.svg"):
+        for name in ("favicon.svg", "favicon.ico"):
             candidate = asset_root / name
             if candidate.is_file():
                 return web.FileResponse(candidate)
-        raise web.HTTPNotFound()
+        return web.Response(
+            body=default_favicon,
+            content_type="image/svg+xml",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     # Core routes
     app.router.add_get("/", _page)
@@ -183,6 +226,7 @@ def create_workspace_app(
     app.router.add_get("/health", _health)
     app.router.add_get("/api/capabilities", _capabilities)
     app.router.add_get("/favicon.ico", _favicon)
+    app.router.add_get("/favicon.svg", _favicon)
     active_auth.mount_routes(app, _page)
 
     # Static SPA assets (/assets/* and legacy /workspace/assets/* alias)
