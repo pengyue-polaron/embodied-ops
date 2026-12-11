@@ -1,12 +1,13 @@
 import { lazy, Suspense, useState } from "react"
+import { Square } from "lucide-react"
 import { PasswordSettings } from "@/components/account"
 import { Status, useConfirm, WorkspaceLoading } from "@/components/feedback"
 import { Overview } from "@/components/overview"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { usePoll } from "@/lib/api"
+import { json, useCommand, usePoll } from "@/lib/api"
 import { useCatalog } from "@/lib/catalog"
-import type { Telemetry, WorkspaceCapabilities } from "@/lib/contracts"
+import { normalizeWorkflow, type Telemetry, type WorkspaceCapabilities } from "@/lib/contracts"
 
 const Twin3D = lazy(() => import("@/components/twin-3d"))
 const Skills = lazy(() => import("@/components/skills"))
@@ -34,13 +35,42 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
   const { value: telemetry, error } = usePoll<Telemetry>("/api/state", 500)
   const registry = useCatalog(hasOperations || features.has("collection") || hasInference)
   const { confirm, dialog } = useConfirm()
+  const stopCmd = useCommand()
   const initialTab = resolveInitialTab(capabilities.default_tab)
   const [tab, setTab] = useState(initialTab)
   const [visited, setVisited] = useState(new Set([initialTab]))
 
+  const wf = normalizeWorkflow(telemetry?.workflow)
+  const activeRun = wf?.available && wf.active ? wf : null
+  const controlEnabled = telemetry?.control_enabled ?? capabilities.control_enabled ?? true
+
   function navigate(next: string) {
     setTab(next)
     setVisited((current) => (current.has(next) ? current : new Set([...current, next])))
+  }
+
+  function jumpToActiveWorkflow() {
+    if (!activeRun) return
+    if (activeRun.workflow === "collect") navigate("collection")
+    else if (activeRun.workflow === "inference" && hasInference) navigate("inference")
+    else if (hasOperations) navigate("operations")
+  }
+
+  function stopActiveRun() {
+    if (!activeRun || !controlEnabled || stopCmd.pending || activeRun.state === "stopping") return
+    const runId = activeRun.run_id
+    const label = activeRun.name || activeRun.workflow
+    void stopCmd.run(async () => {
+      if (
+        !(await confirm({
+          title: `Stop ${label}`,
+          description: "Stop the currently running operation and release robot control.",
+          action: "Stop operation",
+        }))
+      )
+        return
+      await json("/api/stop", { values: { run_id: runId } })
+    })
   }
 
   return (
@@ -57,6 +87,30 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
             {hasSignals && <TabsTrigger value="signals">Signals &amp; logs</TabsTrigger>}
           </TabsList>
           <div className="account">
+            {activeRun && (
+              <div className="active-run-pill" role="status">
+                <button
+                  type="button"
+                  className="active-run-link"
+                  title="Jump to active workflow"
+                  onClick={jumpToActiveWorkflow}
+                >
+                  <span className="active-run-dot" aria-hidden="true" />
+                  <span>{activeRun.workflow}</span>
+                </button>
+                {controlEnabled && (
+                  <button
+                    type="button"
+                    className="active-run-stop"
+                    disabled={stopCmd.pending || activeRun.state === "stopping"}
+                    onClick={stopActiveRun}
+                  >
+                    <Square size={9} fill="currentColor" aria-hidden="true" />
+                    {activeRun.state === "stopping" ? "Stopping" : "Stop"}
+                  </button>
+                )}
+              </div>
+            )}
             <Status tone={telemetry ? "ok" : error ? "error" : "neutral"} role="status">
               {telemetry ? (telemetry.robot_live ? "Live" : "Connected") : error ? "Disconnected" : "Connecting"}
             </Status>
@@ -90,6 +144,7 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
                 telemetry={telemetry}
                 active={tab === "view3d"}
                 confirm={confirm}
+                openOperations={() => navigate("operations")}
               />
             </TabsContent>
           )}
@@ -106,7 +161,13 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
           )}
           {hasSkills && visited.has("skills") && (
             <TabsContent value="skills" forceMount>
-              <Skills active={tab === "skills"} confirm={confirm} />
+              <Skills
+                capabilities={capabilities}
+                telemetry={telemetry}
+                active={tab === "skills"}
+                confirm={confirm}
+                openOperations={() => navigate("operations")}
+              />
             </TabsContent>
           )}
           {hasOperations && visited.has("operations") && (

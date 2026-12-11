@@ -1,10 +1,11 @@
 import { useState } from "react"
-import { Home, OctagonX, ParkingCircle, Play, RefreshCw } from "lucide-react"
+import { ArrowRight, Home, OctagonX, ParkingCircle, Play, RefreshCw, Video } from "lucide-react"
+import { CameraPipStrip } from "@/components/camera-pip"
 import { FormMessage, Status, type Confirm } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { json, useCommand, usePoll } from "@/lib/api"
-import type { SkillCatalogResponse, SkillSpecItem } from "@/lib/contracts"
+import type { SkillCatalogResponse, SkillSpecItem, Telemetry, WorkspaceCapabilities } from "@/lib/contracts"
 
 type SkillHealth = {
   ok: boolean
@@ -16,7 +17,19 @@ type SkillHealth = {
   error?: string
 }
 
-export default function Skills({ active, confirm }: { active: boolean; confirm: Confirm }) {
+export default function Skills({
+  capabilities,
+  telemetry,
+  active,
+  confirm,
+  openOperations,
+}: {
+  capabilities: WorkspaceCapabilities
+  telemetry: Telemetry | null
+  active: boolean
+  confirm: Confirm
+  openOperations?: () => void
+}) {
   const { value: health, error: healthErr } = usePoll<SkillHealth>("/api/skills/health", 1000, active)
   const online = health?.ok === true
   const { value: catalog } = usePoll<SkillCatalogResponse>("/api/skills/catalog", 5000, active && online)
@@ -25,7 +38,11 @@ export default function Skills({ active, confirm }: { active: boolean; confirm: 
   const [selectedName, setSelectedName] = useState("")
   const [argsText, setArgsText] = useState("{}")
   const [lastResult, setLastResult] = useState<string>("")
+  const [showCameras, setShowCameras] = useState(false)
   const command = useCommand()
+  const hasCameras =
+    (capabilities.cameras && capabilities.cameras.length > 0) ||
+    Object.keys(telemetry?.cameras ?? {}).length > 0
 
   const skills = catalog?.skills ?? []
   const selected: SkillSpecItem | undefined =
@@ -105,6 +122,16 @@ export default function Skills({ active, confirm }: { active: boolean; confirm: 
           )}
         </div>
         <div className="row">
+          {hasCameras && (
+            <Button
+              variant={showCameras ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={showCameras}
+              onClick={() => setShowCameras((v) => !v)}
+            >
+              <Video size={14} />Cameras
+            </Button>
+          )}
           {skills.some((s) => s.name === "go_ready") && (
             <Button
               variant="secondary"
@@ -140,11 +167,25 @@ export default function Skills({ active, confirm }: { active: boolean; confirm: 
         </div>
       </div>
 
+      {showCameras && (
+        <CameraPipStrip
+          capabilities={capabilities}
+          telemetry={telemetry}
+          active={active && showCameras}
+        />
+      )}
+
       {!online && (
-        <p className="inline-empty">
-          Skill Server is not reachable through <code>/api/skills</code>. Start{" "}
-          <code>just skill-server</code> to enable guarded HTTP/MCP skill execution.
-        </p>
+        <div className="inline-hint">
+          <span>
+            Skill Server is offline on <code>/api/skills</code>. Start <code>just skill-server</code> or launch control in Operations.
+          </span>
+          {openOperations && (
+            <Button variant="secondary" size="sm" onClick={openOperations}>
+              Operations <ArrowRight size={13} />
+            </Button>
+          )}
+        </div>
       )}
 
       {online && (

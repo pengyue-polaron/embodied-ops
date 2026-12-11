@@ -45,6 +45,29 @@ export function Overview({
   const workflowStatus = normalizeWorkflow(telemetry?.workflow)
   const controlEnabled = telemetry?.control_enabled ?? capabilities.control_enabled ?? true
 
+  const cameraCommand = useCommand()
+  const [cameraSubmitted, setCameraSubmitted] = useState("")
+  const startCameraAction = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
+  const wf = workflowStatus?.available ? workflowStatus : null
+  const runKey = wf ? `${wf.run_id}:${wf.revision}` : ""
+  const canStartCameras =
+    controlEnabled === true &&
+    !!startCameraAction &&
+    !!wf &&
+    !wf.active &&
+    !cameraCommand.pending &&
+    runKey !== cameraSubmitted
+
+  function triggerStartCameras() {
+    if (!canStartCameras || !startCameraAction) return
+    void cameraCommand.run(async () => {
+      await json("/api/start", {
+        values: { workflow: startCameraAction.workflow, values: startCameraAction.values },
+      })
+      setCameraSubmitted(runKey)
+    })
+  }
+
   return (
     <div className="collection-page">
       {telemetry?.alert?.active && <AlertBanner alert={telemetry.alert} />}
@@ -86,10 +109,12 @@ export function Overview({
                       online={isCameraOnline(entry, telemetry?.devices?.[cam.id])}
                       meta={healthObj}
                       active={active}
+                      onStartCameras={canStartCameras ? triggerStartCameras : undefined}
                     />
                   )
                 })}
               </div>
+              <FormMessage message={cameraCommand.message} />
             </section>
           )}
           <details
@@ -262,6 +287,7 @@ export function Camera({
   online,
   meta,
   active,
+  onStartCameras,
 }: {
   name: string
   title?: string
@@ -269,6 +295,7 @@ export function Camera({
   online?: boolean | null
   meta?: CameraHealthEntry
   active: boolean
+  onStartCameras?: () => void
 }) {
   const heading = title || name
   const section = useRef<HTMLElement>(null)
@@ -333,7 +360,7 @@ export function Camera({
           )}
         </div>
       </header>
-      <div className="camera-frame">
+      <div className="camera-frame" data-live={stream && !streamError ? "true" : "false"}>
         {stream && !streamError ? (
           <img
             key={attempt}
@@ -342,10 +369,15 @@ export function Camera({
             onError={() => setStreamError(true)}
           />
         ) : (
-          <p>
+          <div className="camera-empty">
             <VideoOff aria-hidden="true" size={18} />
-            {stream && streamError ? "Reconnecting" : "Waiting for camera feed"}
-          </p>
+            <span>{stream && streamError ? "Reconnecting…" : "Camera offline"}</span>
+            {onStartCameras && !stream && (
+              <Button variant="secondary" size="sm" onClick={onStartCameras}>
+                <Video size={13} />Start cameras
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </section>
