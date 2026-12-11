@@ -438,9 +438,8 @@
 .camera-frame-overlay { position: relative; }
 .camera-frame .reference-image { position: absolute; inset: 0; pointer-events: none; }
 
-/* ── Unified Workspace extensions (brand badge, alerts, skills, 3D twin) ───── */
-.brand-group { display: flex; align-items: center; gap: 8px; }
-.brand-badge, .meta-pill {
+/* ── Unified Workspace extensions (pills, alerts, skills, 3D view) ────────── */
+.meta-pill {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
@@ -454,15 +453,38 @@
   white-space: nowrap;
 }
 .login-heading { display: grid; gap: 4px; margin-bottom: 14px; }
-.bimanual-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 18px;
-  padding-bottom: 12px;
-  margin-bottom: 14px;
+.catalog-collect-form {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr) auto;
+  align-items: end;
+  gap: 10px 14px;
+}
+.catalog-collect-form > .form-message { grid-column: 1 / -1; }
+.viser-viewport-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--surface);
+}
+.tf-list {
+  display: grid;
+  gap: 6px;
+  max-height: clamp(360px, 58vh, 660px);
+  overflow-y: auto;
+}
+.tf-item {
   border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+  font-size: 12px;
+}
+.tf-item summary { font-weight: 500; }
+.tf-item code {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  word-break: break-word;
 }
 .runtime-alert {
   display: flex;
@@ -557,5 +579,5 @@
 .joint-slider input[type="range"] { width: 100%; accent-color: var(--foreground); }
 
 @media (max-width: 980px) {
-  .skills-grid, .twin-grid { grid-template-columns: minmax(0, 1fr); }
+  .skills-grid, .twin-grid, .catalog-collect-form { grid-template-columns: minmax(0, 1fr); }
 }

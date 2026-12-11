@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { AlertTriangle, Box, Maximize, Minimize, Video, VideoOff, X } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { AlertTriangle, Maximize, Minimize, Video, VideoOff, X } from "lucide-react"
 import { Collection } from "@/components/collection"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { json, useCommand, usePoll } from "@/lib/api"
 import type { useCatalog } from "@/lib/catalog"
 import {
@@ -15,7 +14,6 @@ import {
   type CameraHealthEntry,
   type Diagnostic,
   type Telemetry,
-  type Transform,
   type WorkspaceCapabilities,
 } from "@/lib/contracts"
 
@@ -33,7 +31,6 @@ export function Overview({
   registry,
   confirm,
   openOperations,
-  openTwin,
 }: {
   capabilities: WorkspaceCapabilities
   telemetry: Telemetry | null
@@ -41,11 +38,11 @@ export function Overview({
   registry: ReturnType<typeof useCatalog>
   confirm: Confirm
   openOperations: () => void
-  openTwin?: () => void
 }) {
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const features = new Set(capabilities.features ?? [])
   const hasCollection = features.has("collection")
+  const hasTaskPicker = features.has("task_picker")
   const hasDevicesEndpoint = features.has("devices")
   const cameraList: CameraDescriptor[] =
     capabilities.cameras && capabilities.cameras.length > 0
@@ -58,7 +55,7 @@ export function Overview({
     <div className="collection-page">
       {telemetry?.alert?.active && <AlertBanner alert={telemetry.alert} />}
       {telemetry?.sides ? (
-        <BimanualStatus telemetry={telemetry} openTwin={openTwin} />
+        <BimanualStatus telemetry={telemetry} />
       ) : (
         <ArmStatus telemetry={telemetry} active={active && hasDevicesEndpoint} />
       )}
@@ -67,6 +64,7 @@ export function Overview({
           <Collection
             status={workflowStatus}
             enabled={controlEnabled === true}
+            useTaskPicker={hasTaskPicker}
             registry={registry}
             confirm={confirm}
             openOperations={openOperations}
@@ -102,18 +100,13 @@ export function Overview({
           )}
           <details
             className="preview-diagnostics"
-            open={!hasCollection || undefined}
             onToggle={(event) => setShowDiagnostics(event.currentTarget.open)}
           >
-            <summary>
-              Diagnostics{capabilities.viewer_3d === "viser" ? " & 3D view" : ""}
-            </summary>
-            {(showDiagnostics || !hasCollection) && (
-              <Inspector
-                capabilities={capabilities}
-                telemetry={telemetry}
-                active={active}
-              />
+            <summary>Diagnostics</summary>
+            {showDiagnostics && (
+              <section className="workspace-section inspector" aria-label="Device diagnostics">
+                <Diagnostics items={telemetry?.diagnostics ?? []} />
+              </section>
             )}
           </details>
         </div>
@@ -147,68 +140,61 @@ function AlertBanner({ alert }: { alert: NonNullable<Telemetry["alert"]> }) {
   )
 }
 
-function BimanualStatus({ telemetry, openTwin }: { telemetry: Telemetry; openTwin?: () => void }) {
+function BimanualStatus({ telemetry }: { telemetry: Telemetry }) {
   const sides = telemetry.sides ?? {}
   const twin = telemetry.twin
   return (
-    <div className="bimanual-bar">
-      <dl className="device-bar" aria-label="Bimanual arm status">
-        {(["left", "right"] as const).map((side) => {
-          const info = sides[side]
-          return (
-            <div key={side}>
-              <dt>{side === "left" ? "Left Pair" : "Right Pair"}</dt>
-              <dd>
-                <Status tone={info?.online ? "ok" : "neutral"}>
-                  {info?.online ? `${info.rate_hz.toFixed(0)} Hz` : "Idle"}
-                </Status>
-              </dd>
-              <dd>
-                <Status tone={info?.online ? "ok" : "neutral"}>
-                  {info?.arm_rms_deg != null ? `RMS ${info.arm_rms_deg.toFixed(1)}°` : "No telemetry"}
-                </Status>
-              </dd>
-            </div>
-          )
-        })}
-        {twin?.available && (
-          <div>
-            <dt>Clearance</dt>
+    <dl className="device-bar" aria-label="Bimanual arm status">
+      {(["left", "right"] as const).map((side) => {
+        const info = sides[side]
+        return (
+          <div key={side}>
+            <dt>{side === "left" ? "Left Pair" : "Right Pair"}</dt>
             <dd>
-              <Status tone={twin.collision ? "error" : "ok"}>
-                {twin.collision
-                  ? "Collision"
-                  : twin.min_desk_clearance_mm != null
-                    ? `Desk ${twin.min_desk_clearance_mm.toFixed(0)} mm`
-                    : "Clear"}
+              <Status tone={info?.online ? "ok" : "neutral"}>
+                {info?.online ? `${info.rate_hz.toFixed(0)} Hz` : "Idle"}
               </Status>
             </dd>
             <dd>
-              <Status tone={twin.collision ? "error" : "neutral"}>
-                {twin.min_self_clearance_mm != null ? `Self ${twin.min_self_clearance_mm.toFixed(0)} mm` : twin.pose_source}
+              <Status tone={info?.online ? "ok" : "neutral"}>
+                {info?.arm_rms_deg != null ? `RMS ${info.arm_rms_deg.toFixed(1)}°` : "No telemetry"}
               </Status>
             </dd>
           </div>
-        )}
-        {telemetry.skill_server && (
-          <div>
-            <dt>Skill Server</dt>
-            <dd>
-              <Status tone={telemetry.skill_server.online ? "ok" : "neutral"}>
-                {telemetry.skill_server.online
-                  ? `Online (${telemetry.skill_server.backend || "ready"})`
-                  : "Offline"}
-              </Status>
-            </dd>
-          </div>
-        )}
-      </dl>
-      {openTwin && (
-        <Button variant="secondary" size="sm" onClick={openTwin}>
-          <Box size={14} />Open 3D Twin &amp; IK
-        </Button>
+        )
+      })}
+      {twin?.available && (
+        <div>
+          <dt>Clearance</dt>
+          <dd>
+            <Status tone={twin.collision ? "error" : "ok"}>
+              {twin.collision
+                ? "Collision"
+                : twin.min_desk_clearance_mm != null
+                  ? `Desk ${twin.min_desk_clearance_mm.toFixed(0)} mm`
+                  : "Clear"}
+            </Status>
+          </dd>
+          <dd>
+            <Status tone={twin.collision ? "error" : "neutral"}>
+              {twin.min_self_clearance_mm != null ? `Self ${twin.min_self_clearance_mm.toFixed(0)} mm` : twin.pose_source}
+            </Status>
+          </dd>
+        </div>
       )}
-    </div>
+      {telemetry.skill_server && (
+        <div>
+          <dt>Skill Server</dt>
+          <dd>
+            <Status tone={telemetry.skill_server.online ? "ok" : "neutral"}>
+              {telemetry.skill_server.online
+                ? `Online (${telemetry.skill_server.backend || "ready"})`
+                : "Offline"}
+            </Status>
+          </dd>
+        </div>
+      )}
+    </dl>
   )
 }
 
@@ -387,42 +373,6 @@ export function Camera({
   )
 }
 
-function Inspector({
-  capabilities,
-  telemetry,
-  active,
-}: {
-  capabilities: WorkspaceCapabilities
-  telemetry: Telemetry | null
-  active: boolean
-}) {
-  const hasViser = capabilities.viewer_3d === "viser"
-  const [tab, setTab] = useState("diagnostics")
-  return (
-    <Tabs className="workspace-section inspector" value={tab} onValueChange={setTab}>
-      <header className="section-heading">
-        <TabsList variant="line" aria-label="Device diagnostics">
-          <TabsTrigger value="diagnostics">Diagnostics</TabsTrigger>
-          {hasViser && <TabsTrigger value="model">3D &amp; TF</TabsTrigger>}
-        </TabsList>
-        {tab === "model" && (
-          <Status tone={telemetry?.robot_live ? "ok" : "neutral"}>
-            {telemetry?.robot_live ? "Joint feedback live" : "No joint feedback"}
-          </Status>
-        )}
-      </header>
-      <TabsContent value="diagnostics" forceMount>
-        <Diagnostics items={telemetry?.diagnostics ?? []} />
-      </TabsContent>
-      {hasViser && (
-        <TabsContent value="model">
-          {active && <Model frames={telemetry?.transforms ?? []} />}
-        </TabsContent>
-      )}
-    </Tabs>
-  )
-}
-
 const diagnosticTones: Tone[] = ["ok", "warning", "error", "error"]
 const levels = ["OK", "Warning", "Error", "Stale"]
 
@@ -462,36 +412,5 @@ function Diagnostics({ items }: { items: Diagnostic[] }) {
         </dl>
       </section>
     </div>
-  )
-}
-
-function Model({ frames }: { frames: Transform[] }) {
-  const dark = useSyncExternalStore(subscribeTheme, isDark)
-  const socket = new URL("/model/socket", window.location.href)
-  socket.protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
-  const query = new URLSearchParams({ websocket: socket.href })
-  if (dark) query.set("darkMode", "")
-  return (
-    <>
-      <iframe className="model-frame" title="3D model" src={`/model/?${query}`} />
-      <details className="transforms">
-        <summary>
-          TF frames <span className="muted">{frames.length || ""}</span>
-        </summary>
-        {frames.length === 0 && <p className="inline-empty">No transforms available</p>}
-        {frames.map(({ parent, child, static: retained, position, quaternion }) => (
-          <details key={child}>
-            <summary>
-              {parent} → {child}
-              {retained ? " · static" : ""}
-            </summary>
-            <code>
-              XYZ (m) {position.map((value) => value.toFixed(3)).join(", ")} · Quaternion XYZW{" "}
-              {quaternion.map((value) => value.toFixed(3)).join(", ")}
-            </code>
-          </details>
-        ))}
-      </details>
-    </>
   )
 }

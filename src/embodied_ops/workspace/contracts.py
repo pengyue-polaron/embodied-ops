@@ -45,7 +45,7 @@ class WorkspaceCapabilities:
     cameras: tuple[CameraDescriptor, ...] = ()
     viewer_3d: Viewer3DKind = "none"
     model_asset_url: str | None = None
-    default_tab: str = "overview"
+    default_tab: str = "collection"
 
     def to_dict(self) -> JsonObject:
         return {

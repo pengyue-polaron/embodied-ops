@@ -149,10 +149,10 @@ export default function Twin3D({
 
   return (
     <div className="twin-grid">
-      <section className="workspace-section twin-viewport-card" aria-label="3D Digital Twin">
+      <section className="workspace-section twin-viewport-card" aria-label="3D View">
         <header className="section-heading">
           <div className="row">
-            <h2>3D Digital Twin</h2>
+            <h2>3D View</h2>
             {twin?.available && (
               <span className="meta-pill">
                 {previewPoses ? "Preview" : twin.pose_source}

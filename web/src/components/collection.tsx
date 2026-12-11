@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState, type FormEvent } from "react"
 import { ArrowRight, Circle, RotateCcw, Save, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { CollectionSetup, Destination } from "@/components/task-picker"
 import { json, useCommand, usePoll } from "@/lib/api"
-import type { useCatalog } from "@/lib/catalog"
-import { inputGate, type CollectionStatus } from "@/lib/contracts"
+import { fieldOptions, type useCatalog } from "@/lib/catalog"
+import { inputGate, type CollectionStatus, type FormValues } from "@/lib/contracts"
 
 const phases: Record<string, { label: string; tone?: Tone }> = {
   ready: { label: "Ready", tone: "ok" },
@@ -25,9 +26,9 @@ const phases: Record<string, { label: string; tone?: Tone }> = {
 }
 
 const confirmations: Record<string, Parameters<Confirm>[0]> = {
-  reset: { title: "Return to start position", description: "Both arms will return to the collection start position.", action: "Reset" },
+  reset: { title: "Return to start position", description: "Arms will return to the collection start position.", action: "Reset" },
   discard: { title: "Discard this recording", description: "Discard this recording and reset the arm to the start position.", action: "Discard episode" },
-  stop: { title: "End session", description: "End this collection and stop its driver.", action: "End session" },
+  stop: { title: "End session", description: "End this collection and stop its active runner.", action: "End session" },
 }
 
 type ExportOverview = {
@@ -49,9 +50,17 @@ function recordingClock(seconds: number) {
   return (fields[0] ? fields : fields.slice(1)).map((field) => String(field).padStart(2, "0")).join(":")
 }
 
-export function Collection({ status, enabled, registry, confirm, openOperations }: {
+export function Collection({
+  status,
+  enabled,
+  useTaskPicker,
+  registry,
+  confirm,
+  openOperations,
+}: {
   status?: CollectionStatus
   enabled: boolean
+  useTaskPicker: boolean
   registry: ReturnType<typeof useCatalog>
   confirm: Confirm
   openOperations: () => void
@@ -59,7 +68,11 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   const command = useCommand()
   const workflow = status?.available ? status : null
   const session = workflow?.workflow === "collect" ? workflow : null
-  const { value: exports } = usePoll<ExportOverview>("/api/collection/exports", 2500, !workflow?.active)
+  const { value: exports } = usePoll<ExportOverview>(
+    "/api/collection/exports",
+    2500,
+    useTaskPicker && !workflow?.active,
+  )
   const driver = workflow?.active && workflow.workflow === "driver" ? workflow : null
   const revision = workflow ? `${workflow.run_id}:${workflow.revision}` : null
   const [submitted, setSubmitted] = useState<string | null>(null)
@@ -86,7 +99,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
   const phase = session?.input_phase || (activity === "ready" ? "" : activity) || ""
   const display = session ? phases[session.state] || phases[phase] || { label: "Starting" } : null
   const saving = session?.input_phase === "recording"
-  const primary = saving ? actions.has("stop_recording") ? "stop_recording" : "save" : "start"
+  const primary = saving ? (actions.has("stop_recording") ? "stop_recording" : "save") : "start"
   const resetPending = session?.active && actions.has(toggleAction)
   const secondary = session?.active ? [
     { id: "save_without_reset", label: "Save and hold pose" },
@@ -99,10 +112,16 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
     if (!allowed || !session || (action !== "stop" && !actions.has(action))) return
     void command.run(async () => {
       const prompt = action === "stop" && saving
-        ? { ...confirmations.stop, description: "Save this recording before ending the session if you want to keep it. Ending the session stops its driver." }
+        ? { ...confirmations.stop, description: "Save this recording before ending the session if you want to keep it." }
         : confirmations[action]
       if (prompt && !(await confirm(prompt))) return
-      await json("/api/action", { values: { action, run_id: session.run_id, revision: session.input_revision } })
+      if (useTaskPicker) {
+        await json("/api/action", { values: { action, run_id: session.run_id, revision: session.input_revision } })
+      } else if (action === "stop") {
+        await json("/api/stop", { values: { run_id: session.run_id } })
+      } else {
+        await json("/api/input", { values: { action, run_id: session.run_id, input_revision: session.input_revision } })
+      }
       setAccepted(inputGate(session))
     })
   }
@@ -133,7 +152,7 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
                     {primary === "stop_recording" ? "Stop recording" : saving ? "Save episode" : "Record next episode"}
                   </Button>
                 )}
-                {actions.has("reset_after_stop") && <Button className="collection-primary" disabled={!allowed} onClick={() => send("reset_after_stop")}><RotateCcw />Reset both arms</Button>}
+                {actions.has("reset_after_stop") && <Button className="collection-primary" disabled={!allowed} onClick={() => send("reset_after_stop")}><RotateCcw />Reset arms</Button>}
                 {actions.has("keep_pose_after_stop") && <Button variant="secondary" disabled={!allowed} onClick={() => send("keep_pose_after_stop")}>Keep current pose</Button>}
                 {actions.has("reset") && <Button variant="secondary" disabled={!allowed} onClick={() => send("reset")}>Reset position</Button>}
               </div>
@@ -166,10 +185,24 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
         </div>
       ) : starting ? <p className="muted" role="status">Starting collection…</p> : (
         <>
-          <CollectionSetup disabled={!enabled || !workflow || driver?.state === "stopping"}
-            driverRunId={driver?.run_id} registry={registry} confirm={confirm}
-            selectedId={selectedId} onSelect={setSelectedId}
-            onStarted={() => { setSubmitted(revision); command.setMessage(undefined) }} />
+          {useTaskPicker ? (
+            <CollectionSetup
+              disabled={!enabled || !workflow || driver?.state === "stopping"}
+              driverRunId={driver?.run_id}
+              registry={registry}
+              confirm={confirm}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onStarted={() => { setSubmitted(revision); command.setMessage(undefined) }}
+            />
+          ) : (
+            <CatalogCollectionSetup
+              disabled={!enabled || !workflow}
+              registry={registry}
+              confirm={confirm}
+              onStarted={() => { setSubmitted(revision); command.setMessage(undefined) }}
+            />
+          )}
           {workflow && !enabled && <p className="muted">Read-only mode.</p>}
           {!workflow && <p className="muted">The operation service is unavailable.</p>}
           {session?.state === "failed" && (
@@ -201,5 +234,102 @@ export function Collection({ status, enabled, registry, confirm, openOperations 
       )}
       <FormMessage message={command.message} />
     </section>
+  )
+}
+
+function CatalogCollectionSetup({
+  disabled,
+  registry,
+  confirm,
+  onStarted,
+}: {
+  disabled: boolean
+  registry: ReturnType<typeof useCatalog>
+  confirm: Confirm
+  onStarted: () => void
+}) {
+  const command = useCommand()
+  const form = registry.catalog?.workflows.find(({ id }) => id === "collect")
+  const configField = form?.fields.find(({ name }) => name === "config")
+  const experimentField = form?.fields.find(({ name }) => name === "experiment")
+  const taskField = form?.fields.find(({ name }) => name === "task")
+
+  const configValue = String(configField?.default ?? configField?.options?.[0]?.value ?? "")
+  const [experiment, setExperiment] = useState("")
+  const [task, setTask] = useState("")
+  const expId = useId()
+  const taskId = useId()
+  const expListId = `${expId}-list`
+  const taskListId = `${taskId}-list`
+
+  const expOptions = experimentField ? fieldOptions(experimentField, { config: configValue }) : []
+  const taskOptions = taskField ? fieldOptions(taskField, { config: configValue }) : []
+  const ready = !!form && experiment.trim() !== "" && task.trim() !== "" && (!configField || configValue !== "")
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (disabled || command.pending || !ready) return
+    const values: FormValues = {
+      experiment: experiment.trim(),
+      task: task.trim(),
+    }
+    if (configField) values.config = configValue
+    void command.run(async () => {
+      if (!(await confirm({
+        title: "Start collection",
+        description: `Start recording into “${experiment.trim()}” for task “${task.trim()}”. Clear the work area before continuing.`,
+        action: "Start collection",
+      }))) return
+      await json("/api/start", { values: { workflow: "collect", values } })
+      onStarted()
+    })
+  }
+
+  return (
+    <form className="catalog-collect-form" onSubmit={submit}>
+      <div className="field">
+        <Label htmlFor={expId}>{experimentField?.label || "Experiment"}</Label>
+        <Input
+          id={expId}
+          value={experiment}
+          disabled={disabled || command.pending || !form}
+          placeholder={experimentField?.placeholder || "experiment_v1"}
+          list={expOptions.length > 0 ? expListId : undefined}
+          onChange={(event) => setExperiment(event.currentTarget.value)}
+        />
+        {expOptions.length > 0 && (
+          <datalist id={expListId}>
+            {expOptions.map(({ value, label }) => (
+              <option key={value} value={value} label={label} />
+            ))}
+          </datalist>
+        )}
+      </div>
+      <div className="field">
+        <Label htmlFor={taskId}>{taskField?.label || "Task prompt"}</Label>
+        <Input
+          id={taskId}
+          value={task}
+          disabled={disabled || command.pending || !form}
+          placeholder={taskField?.placeholder || "Enter or select a task prompt"}
+          list={taskOptions.length > 0 ? taskListId : undefined}
+          onChange={(event) => setTask(event.currentTarget.value)}
+        />
+        {taskOptions.length > 0 && (
+          <datalist id={taskListId}>
+            {taskOptions.map(({ value, label }) => (
+              <option key={value} value={value} label={label} />
+            ))}
+          </datalist>
+        )}
+      </div>
+      <div className="capture-actions">
+        <Button type="submit" className="collection-primary" disabled={disabled || command.pending || !ready}>
+          <Circle />Start collection
+        </Button>
+      </div>
+      <FormMessage message={command.message} />
+      {registry.error && <FormMessage message={{ text: registry.error, error: true }} />}
+    </form>
   )
 }

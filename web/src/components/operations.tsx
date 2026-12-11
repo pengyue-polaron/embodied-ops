@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react"
+import { lazy, Suspense, useId, useState, type FormEvent } from "react"
 import {
   Activity,
   Camera,
@@ -27,10 +27,13 @@ import {
   inputGate,
   type FieldValue,
   type FormValues,
+  type Telemetry,
   type WorkflowField,
   type WorkflowForm,
   type WorkflowStatus,
 } from "@/lib/contracts"
+
+const LeaderJoints = lazy(() => import("@/components/leader-joints"))
 
 type Request = { path: string; values: object; description?: string; title: string }
 
@@ -72,11 +75,16 @@ export function Operations({
   active,
   confirm,
   registry,
+  hasLeader = false,
+  telemetry = null,
 }: {
   active: boolean
   confirm: Confirm
   registry: ReturnType<typeof useCatalog>
+  hasLeader?: boolean
+  telemetry?: Telemetry | null
 }) {
+  const [showLeader, setShowLeader] = useState(false)
   const { catalog, error: catalogError, retry } = registry
   const { value: snapshot, error } = usePoll<WorkflowStatus>("/api/status", 750, active)
   const [selection, setSelection] = useState("")
@@ -201,6 +209,21 @@ export function Operations({
               })}
             </div>
           </section>
+        )}
+        {hasLeader && (
+          <details
+            className="workspace-section preview-diagnostics"
+            onToggle={(event) => setShowLeader(event.currentTarget.open)}
+          >
+            <summary>Leader joints</summary>
+            {showLeader && (
+              <div className="section-body">
+                <Suspense fallback={<p className="muted">Loading leader joints…</p>}>
+                  <LeaderJoints telemetry={telemetry} />
+                </Suspense>
+              </div>
+            )}
+          </details>
         )}
       </div>
       <section className="workspace-section activity" aria-label="Activity">

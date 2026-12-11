@@ -9,28 +9,34 @@ import { useCatalog } from "@/lib/catalog"
 import type { Telemetry, WorkspaceCapabilities } from "@/lib/contracts"
 
 const Twin3D = lazy(() => import("@/components/twin-3d"))
+const Viser3D = lazy(() => import("@/components/viser-3d"))
 const Skills = lazy(() => import("@/components/skills"))
 const Signals = lazy(() => import("@/components/signals"))
 const Inference = lazy(() => import("@/components/inference"))
-const LeaderJoints = lazy(() => import("@/components/leader-joints"))
 const Operations = lazy(() =>
   import("@/components/operations").then(({ Operations }) => ({ default: Operations })),
 )
 
+function resolveInitialTab(defaultTab?: string): string {
+  if (!defaultTab || defaultTab === "overview") return "collection"
+  if (defaultTab === "twin") return "view3d"
+  return defaultTab
+}
+
 export default function Workspace({ capabilities }: { capabilities: WorkspaceCapabilities }) {
-  const features = new Set(capabilities.features ?? ["operations", "signals"])
-  const hasCollection = features.has("collection")
-  const hasTwin3D = capabilities.viewer_3d === "three_glb" || features.has("twin_3d")
-  const hasSkills = features.has("skills")
-  const hasLeader = features.has("leader_joints")
+  const features = new Set(capabilities.features ?? ["collection", "operations", "signals"])
+  const viewer3d = capabilities.viewer_3d ?? "none"
+  const has3DView = viewer3d !== "none"
   const hasInference = features.has("inference")
+  const hasSkills = features.has("skills")
   const hasOperations = features.has("operations")
   const hasSignals = features.has("signals")
+  const hasLeader = features.has("leader_joints")
 
   const { value: telemetry, error } = usePoll<Telemetry>("/api/state", 500)
-  const registry = useCatalog(hasOperations || hasCollection || hasInference)
+  const registry = useCatalog(hasOperations || features.has("collection") || hasInference)
   const { confirm, dialog } = useConfirm()
-  const initialTab = capabilities.default_tab || "overview"
+  const initialTab = resolveInitialTab(capabilities.default_tab)
   const [tab, setTab] = useState(initialTab)
   const [visited, setVisited] = useState(new Set([initialTab]))
 
@@ -43,16 +49,12 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
     <Tabs className="workspace" value={tab} onValueChange={navigate}>
       <header className="topbar">
         <div className="topbar-inner">
-          <div className="brand-group">
-            <span className="brand">{capabilities.title}</span>
-            {capabilities.subtitle && <span className="brand-badge">{capabilities.subtitle}</span>}
-          </div>
+          <span className="brand">{capabilities.title}</span>
           <TabsList className="primary-tabs" variant="line" aria-label="Workspace">
-            <TabsTrigger value="overview">{hasCollection ? "Collection" : "Overview"}</TabsTrigger>
-            {hasTwin3D && <TabsTrigger value="twin">3D Twin &amp; IK</TabsTrigger>}
-            {hasSkills && <TabsTrigger value="skills">Skills</TabsTrigger>}
-            {hasLeader && <TabsTrigger value="leader">Leader joints</TabsTrigger>}
+            <TabsTrigger value="collection">Collection</TabsTrigger>
+            {has3DView && <TabsTrigger value="view3d">3D View</TabsTrigger>}
             {hasInference && <TabsTrigger value="inference">Inference</TabsTrigger>}
+            {hasSkills && <TabsTrigger value="skills">Skills</TabsTrigger>}
             {hasOperations && <TabsTrigger value="operations">Operations</TabsTrigger>}
             {hasSignals && <TabsTrigger value="signals">Signals &amp; logs</TabsTrigger>}
           </TabsList>
@@ -72,25 +74,39 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
         </div>
       </header>
       <main className="workspace-main">
-        <TabsContent value="overview" forceMount>
+        <TabsContent value="collection" forceMount>
           <Overview
             capabilities={capabilities}
             telemetry={telemetry}
-            active={tab === "overview"}
+            active={tab === "collection"}
             registry={registry}
             confirm={confirm}
             openOperations={() => navigate("operations")}
-            openTwin={hasTwin3D ? () => navigate("twin") : undefined}
           />
         </TabsContent>
         <Suspense fallback={<WorkspaceLoading pane />}>
-          {hasTwin3D && visited.has("twin") && (
-            <TabsContent value="twin" forceMount>
-              <Twin3D
+          {has3DView && visited.has("view3d") && (
+            <TabsContent value="view3d" forceMount>
+              {viewer3d === "three_glb" ? (
+                <Twin3D
+                  capabilities={capabilities}
+                  telemetry={telemetry}
+                  active={tab === "view3d"}
+                  confirm={confirm}
+                />
+              ) : (
+                <Viser3D telemetry={telemetry} active={tab === "view3d"} />
+              )}
+            </TabsContent>
+          )}
+          {hasInference && visited.has("inference") && (
+            <TabsContent value="inference" forceMount>
+              <Inference
                 capabilities={capabilities}
+                active={tab === "inference"}
                 telemetry={telemetry}
-                active={tab === "twin"}
                 confirm={confirm}
+                registry={registry}
               />
             </TabsContent>
           )}
@@ -99,29 +115,20 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
               <Skills active={tab === "skills"} confirm={confirm} />
             </TabsContent>
           )}
-          {hasLeader && (
-            <TabsContent value="leader">
-              <LeaderJoints telemetry={telemetry} />
+          {hasOperations && visited.has("operations") && (
+            <TabsContent value="operations" forceMount>
+              <Operations
+                active={tab === "operations"}
+                confirm={confirm}
+                registry={registry}
+                hasLeader={hasLeader}
+                telemetry={telemetry}
+              />
             </TabsContent>
           )}
           {hasSignals && visited.has("signals") && (
             <TabsContent value="signals" forceMount>
               <Signals telemetry={telemetry} active={tab === "signals"} />
-            </TabsContent>
-          )}
-          {hasInference && visited.has("inference") && (
-            <TabsContent value="inference" forceMount>
-              <Inference
-                active={tab === "inference"}
-                telemetry={telemetry}
-                confirm={confirm}
-                registry={registry}
-              />
-            </TabsContent>
-          )}
-          {hasOperations && visited.has("operations") && (
-            <TabsContent value="operations" forceMount>
-              <Operations active={tab === "operations"} confirm={confirm} registry={registry} />
             </TabsContent>
           )}
         </Suspense>
