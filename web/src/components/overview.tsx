@@ -3,17 +3,15 @@ import { AlertTriangle, Maximize, Minimize, Video, VideoOff, X } from "lucide-re
 import { Collection } from "@/components/collection"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
-import { json, useCommand, usePoll } from "@/lib/api"
+import { json, useCommand } from "@/lib/api"
 import type { useCatalog } from "@/lib/catalog"
 import {
   isCameraLive,
   isCameraOnline,
   normalizeWorkflow,
-  type ArmPresence,
   type CameraDescriptor,
   type CameraHealthEntry,
   type Diagnostic,
-  type StatusGroup,
   type Telemetry,
   type WorkspaceCapabilities,
 } from "@/lib/contracts"
@@ -37,7 +35,6 @@ export function Overview({
   const features = new Set(capabilities.features ?? [])
   const hasCollection = features.has("collection")
   const hasExports = features.has("collection_exports")
-  const hasDevicesEndpoint = features.has("devices")
   const cameraList: CameraDescriptor[] =
     capabilities.cameras && capabilities.cameras.length > 0
       ? capabilities.cameras
@@ -57,6 +54,8 @@ export function Overview({
     !wf.active &&
     !cameraCommand.pending &&
     runKey !== cameraSubmitted
+  const cameraUpdating = wf?.active && wf.workflow === "camera"
+  const deviceFailure = wf?.state === "failed" && ["driver", "camera"].includes(wf.workflow)
 
   function triggerStartCameras() {
     if (!canStartCameras || !startCameraAction) return
@@ -68,17 +67,9 @@ export function Overview({
     })
   }
 
-  const cameraUpdating = wf?.active && wf.workflow === "camera"
-  const deviceFailure = wf?.state === "failed" && ["driver", "camera"].includes(wf.workflow)
-
   return (
     <div className="collection-page">
       {telemetry?.alert?.active && <AlertBanner alert={telemetry.alert} />}
-      <StatusBar
-        groups={telemetry?.status_groups}
-        telemetry={telemetry}
-        pollDevices={active && hasDevicesEndpoint}
-      />
       <div className="overview-grid">
         {hasCollection && (
           <Collection
@@ -163,73 +154,6 @@ function AlertBanner({ alert }: { alert: NonNullable<Telemetry["alert"]> }) {
         <X size={15} />
       </Button>
     </div>
-  )
-}
-
-function StatusBar({
-  groups,
-  telemetry,
-  pollDevices,
-}: {
-  groups?: StatusGroup[]
-  telemetry: Telemetry | null
-  pollDevices: boolean
-}) {
-  const { value: presence } = usePoll<ArmPresence>("/api/devices", 1500, pollDevices)
-
-  const resolved: StatusGroup[] =
-    groups && groups.length > 0
-      ? groups.map((group) => {
-          if (!presence) return group
-          const key = group.label.toLowerCase().includes("leader")
-            ? "leader"
-            : group.label.toLowerCase().includes("follower")
-              ? "follower"
-              : null
-          if (!key || !(key in presence)) return group
-          const usb = presence[key]
-          return {
-            label: group.label,
-            badges: [
-              {
-                text: usb === true ? "USB detected" : usb === false ? "USB missing" : "USB unknown",
-                tone: usb ? "ok" : "neutral",
-              },
-              ...group.badges,
-            ],
-          }
-        })
-      : telemetry?.skill_server
-        ? [
-            {
-              label: "Skill Server",
-              badges: [
-                {
-                  text: telemetry.skill_server.online
-                    ? `Online (${telemetry.skill_server.backend || "ready"})`
-                    : "Offline",
-                  tone: telemetry.skill_server.online ? "ok" : "neutral",
-                },
-              ],
-            },
-          ]
-        : []
-
-  if (resolved.length === 0) return null
-
-  return (
-    <dl className="device-bar" aria-label="Robot status">
-      {resolved.map((group) => (
-        <div key={group.label}>
-          <dt>{group.label}</dt>
-          {group.badges.map((badge, index) => (
-            <dd key={index}>
-              <Status tone={badge.tone ?? "neutral"}>{badge.text}</Status>
-            </dd>
-          ))}
-        </div>
-      ))}
-    </dl>
   )
 }
 

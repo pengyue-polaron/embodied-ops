@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { Square } from "lucide-react"
 import { PasswordSettings } from "@/components/account"
 import { Status, useConfirm, WorkspaceLoading } from "@/components/feedback"
@@ -7,7 +7,14 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { json, useCommand, usePoll } from "@/lib/api"
 import { useCatalog } from "@/lib/catalog"
-import { normalizeWorkflow, type Telemetry, type WorkspaceCapabilities } from "@/lib/contracts"
+import {
+  normalizeWorkflow,
+  type ArmPresence,
+  type StatusGroup,
+  type StatusTone,
+  type Telemetry,
+  type WorkspaceCapabilities,
+} from "@/lib/contracts"
 
 const Twin3D = lazy(() => import("@/components/twin-3d"))
 const Skills = lazy(() => import("@/components/skills"))
@@ -23,6 +30,147 @@ function resolveInitialTab(defaultTab?: string): string {
   return defaultTab
 }
 
+function shortGroupLabel(label: string): string {
+  const lower = label.toLowerCase()
+  if (lower.includes("left")) return "L"
+  if (lower.includes("right")) return "R"
+  if (lower.includes("leader")) return "Leader"
+  if (lower.includes("follower")) return "A1"
+  if (lower.includes("skill")) return "Skill"
+  if (lower.includes("clearance")) return "Clearance"
+  return label
+}
+
+function groupSummaryTone(group: StatusGroup): StatusTone {
+  if (group.badges.some((b) => b.tone === "error")) return "error"
+  if (group.badges.some((b) => b.tone === "warning")) return "warning"
+  if (group.badges.some((b) => b.tone === "ok")) return "ok"
+  return "neutral"
+}
+
+function TopbarStatus({
+  telemetry,
+  error,
+  pollDevices,
+}: {
+  telemetry: Telemetry | null
+  error?: string
+  pollDevices: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const { value: presence } = usePoll<ArmPresence>("/api/devices", 2000, pollDevices && open)
+
+  useEffect(() => {
+    if (!open) return
+    function onDocClick(event: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("mousedown", onDocClick)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDocClick)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [open])
+
+  if (!telemetry) {
+    return (
+      <Status tone={error ? "error" : "neutral"} role="status">
+        {error ? "Disconnected" : "Connecting"}
+      </Status>
+    )
+  }
+
+  const rawGroups: StatusGroup[] = telemetry.status_groups ?? []
+  const fullGroups: StatusGroup[] = rawGroups.map((group) => {
+    if (!presence) return group
+    const key = group.label.toLowerCase().includes("leader")
+      ? "leader"
+      : group.label.toLowerCase().includes("follower")
+        ? "follower"
+        : null
+    if (!key || !(key in presence)) return group
+    const usb = presence[key]
+    return {
+      label: group.label,
+      badges: [
+        {
+          text: usb === true ? "USB OK" : usb === false ? "USB missing" : "USB ?",
+          tone: usb ? "ok" : "neutral",
+        },
+        ...group.badges,
+      ],
+    }
+  })
+
+  // Show compact inline dots for key subsystems; hide Clearance unless collision
+  const chipGroups = fullGroups.filter((group) => {
+    if (group.label.toLowerCase().includes("clearance")) {
+      return groupSummaryTone(group) === "error"
+    }
+    return true
+  })
+
+  return (
+    <div className="system-status-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="system-status-trigger"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title="System status details"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {chipGroups.length > 0 ? (
+          chipGroups.map((group) => {
+            const tone = groupSummaryTone(group)
+            return (
+              <span className="system-dot-item" data-tone={tone} key={group.label}>
+                <span className="system-dot" data-tone={tone} aria-hidden="true" />
+                {shortGroupLabel(group.label)}
+              </span>
+            )
+          })
+        ) : (
+          <span className="system-dot-item" data-tone="ok">
+            <span className="system-dot" data-tone="ok" aria-hidden="true" />
+            {telemetry.robot_live ? "Live" : "Connected"}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div className="system-status-popover" role="dialog" aria-label="System status">
+          <div className="system-status-row">
+            <dt>Link</dt>
+            <div className="system-status-badges">
+              <Status tone="ok">{telemetry.robot_live ? "Live telemetry" : "Connected"}</Status>
+            </div>
+          </div>
+          {fullGroups.map((group) => (
+            <div className="system-status-row" key={group.label}>
+              <dt>{group.label}</dt>
+              <div className="system-status-badges">
+                {group.badges.map((badge, idx) => (
+                  <Status key={idx} tone={badge.tone ?? "neutral"}>
+                    {badge.text}
+                  </Status>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Workspace({ capabilities }: { capabilities: WorkspaceCapabilities }) {
   const features = new Set(capabilities.features ?? ["collection", "operations", "signals"])
   const has3DView = capabilities.viewer_3d === "three_glb"
@@ -31,6 +179,7 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
   const hasOperations = features.has("operations")
   const hasSignals = features.has("signals")
   const hasLeader = features.has("leader_joints")
+  const hasDevicesEndpoint = features.has("devices")
 
   const { value: telemetry, error } = usePoll<Telemetry>("/api/state", 500)
   const registry = useCatalog(hasOperations || features.has("collection") || hasInference)
@@ -111,9 +260,11 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
                 )}
               </div>
             )}
-            <Status tone={telemetry ? "ok" : error ? "error" : "neutral"} role="status">
-              {telemetry ? (telemetry.robot_live ? "Live" : "Connected") : error ? "Disconnected" : "Connecting"}
-            </Status>
+            <TopbarStatus
+              telemetry={telemetry}
+              error={error}
+              pollDevices={hasDevicesEndpoint}
+            />
             {capabilities.auth_enabled && (
               <>
                 <PasswordSettings />
