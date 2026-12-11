@@ -13,6 +13,7 @@ from time import monotonic
 
 from aiohttp import web
 
+from ..export_queue import IdleExportWorker
 from .auth import AuthPolicy, NoAuth, require_same_origin
 from .contracts import (
     CameraStreamProvider,
@@ -90,6 +91,8 @@ def create_workspace_app(
     cameras: CameraStreamProvider | None = None,
     task_library: TaskLibraryProvider | None = None,
     twin: TwinProvider | None = None,
+    export_overview: Callable[[], JsonObject] | None = None,
+    idle_export_worker: IdleExportWorker | None = None,
     extra_routes: Callable[[web.Application, AuthPolicy], None] | None = None,
     on_cleanup: Callable[[], None] | None = None,
 ) -> web.Application:
@@ -397,6 +400,49 @@ def create_workspace_app(
         app.router.add_get("/api/collection/tasks", _list_tasks)
         app.router.add_post("/api/collection/tasks", _register_task)
 
+    # Optional unified Collection Export Queue overview (/api/collection/exports)
+    if export_overview is not None:
+
+        async def _export_overview(_request: web.Request) -> web.Response:
+            try:
+                payload = await asyncio.to_thread(export_overview)
+                return web.json_response(payload, headers=_NO_STORE)
+            except Exception as exc:
+                return _call_error_response(exc)
+
+        app.router.add_get("/api/collection/exports", _export_overview)
+
+    # Optional unified idle background export worker
+    if idle_export_worker is not None:
+        _export_task_holder: list[asyncio.Task[None]] = []
+
+        async def _idle_export_loop() -> None:
+            while True:
+                try:
+                    is_idle = True
+                    if workflow is not None:
+                        snap = await asyncio.to_thread(workflow.status)
+                        is_idle = not bool(snap.get("active"))
+                    await asyncio.to_thread(idle_export_worker.tick, idle=is_idle)
+                except asyncio.CancelledError:
+                    break
+                except Exception:
+                    pass
+                await asyncio.sleep(1.5)
+
+        async def _start_export_worker(_app: web.Application) -> None:
+            _export_task_holder.append(asyncio.create_task(_idle_export_loop()))
+
+        async def _stop_export_worker(_app: web.Application) -> None:
+            for task in _export_task_holder:
+                task.cancel()
+            if _export_task_holder:
+                await asyncio.gather(*_export_task_holder, return_exceptions=True)
+            await asyncio.to_thread(idle_export_worker.close)
+
+        app.on_startup.append(_start_export_worker)
+        app.on_cleanup.append(_stop_export_worker)
+
     # Optional unified 3D Twin IK/FK routes (/api/ik/solve, /api/fk/check)
     if twin is not None:
 
@@ -444,6 +490,8 @@ def run_workspace(
     cameras: CameraStreamProvider | None = None,
     task_library: TaskLibraryProvider | None = None,
     twin: TwinProvider | None = None,
+    export_overview: Callable[[], JsonObject] | None = None,
+    idle_export_worker: IdleExportWorker | None = None,
     extra_routes: Callable[[web.Application, AuthPolicy], None] | None = None,
     on_startup_message: str | None = None,
     on_cleanup: Callable[[], None] | None = None,
@@ -457,6 +505,8 @@ def run_workspace(
         cameras=cameras,
         task_library=task_library,
         twin=twin,
+        export_overview=export_overview,
+        idle_export_worker=idle_export_worker,
         extra_routes=extra_routes,
         on_cleanup=on_cleanup,
     )
