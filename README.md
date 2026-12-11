@@ -9,7 +9,8 @@
 </p>
 
 `embodied-ops` is the hardware-independent shared layer sitting above robot and
-policy adapters (used by **OpenArm Runtime** and **Galaxea A1 Runtime**). It
+policy adapters (used by **OpenArm Runtime**, **Galaxea A1 Runtime**, and
+**Unitree G1 Runtime**). It
 provides a consistent CLI vocabulary, collection & task workflows, deterministic
 evaluation, atomic artifacts, an adapter-driven Operator Panel, multi-arm
 runtime snapshots & camera previews, unified HTTP/MCP guarded skills, and
@@ -38,16 +39,16 @@ python -m pip install "embodied-ops[web]"
 
 | Area | Package / Module | Public contract |
 | --- | --- | --- |
-| Runtime observation | `embodied_ops.runtime` | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader` / `FreshCameraReader` (`camera.py`), and stdlib `CameraPreviewHttpServer` (`/healthz`, `/{role}.mjpg`, `/snapshot/{role}.jpg`) + strict `HttpCameraReader` (`camera_http.py`) |
+| Runtime observation | `embodied_ops.runtime` | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader` / `FreshCameraReader` (`camera.py`), `ThreadedCameraPreviewServer` (`camera_preview.py`), and stdlib `CameraPreviewHttpServer` (`/healthz`, `/{role}.mjpg`, `/snapshot/{role}.jpg`) + strict `HttpCameraReader` (`camera_http.py`) |
 | Guarded skills & MCP | `embodied_ops.skills` | Single-source `SkillRegistry`, atomic `SkillExecutionGate` (per-invocation `CancellationToken`, `stop_generation` epochs, `run_exclusive()`), stdlib `SkillHttpServer` + `run_skill_http_server` (`/healthz`, `/api/skills/{catalog,invoke,stop}`, `/api/camera/{role}.jpg`, plus robot routes), and bounded-pool `SkillMcpBridge` with dedicated stop fast-path |
 | Inference lifecycle | `embodied_ops.inference` | `InferenceEndpoint`, ownership-safe `ManagedInferenceLease` & `ManagedResource` (borrowed-resource preservation, rollback preserving primary exceptions), and strict stdlib `GraspGenHttpClient` |
 | CLI | `embodied_ops.console` | Stable `INFO`/`STEP`/`PASS`/`WARN`/`FAIL` presentation, shared hardware-check tables, human/JSON dataset reports, and live status lines |
 | Collection | `embodied_ops.collection` | Standard session/capture wording, Enter-to-Start/Save/Discard/Quit actions, reset-point policy, streaming leading-stillness trimming, portable experiment IDs, freshness and pair-skew checks |
 | Tasks & Evaluation | `embodied_ops.task_registry`, `evaluation` | Strict create-only JSON prompt catalogs, number/id/exact-prompt selection, deterministic `EvaluationPlan` slots, and portable progress summaries |
 | Artifacts | `embodied_ops.artifacts`, `artifact_store` | Atomic directory/file publication, exact manifests, verified Hugging Face retrieval, contract digests, and pinned code environments |
-| Operator Panel & Workspace | `embodied_ops.operator_panel`, `embodied_ops.workspace` | Versioned catalog/form/event/workflow-status schemas, unified `aiohttp` Web Workspace + packaged React 19 / Three.js UI, `IdleExportWorker` / `export_queue`, minimal `PanelAdapter`, normalized camera health, exclusive owned-process supervision, run-scoped terminal/button input gates |
+| Operator Panel & Workspace | `embodied_ops.operator_panel`, `embodied_ops.workspace`, `embodied_ops.export_queue` | Versioned catalog/form/event/workflow-status schemas, unified `aiohttp` Web Workspace + packaged React 19 / Three.js UI + dynamic robot SVG favicon, `IdleExportWorker` + `run_export_job`/`run_export_cli`, minimal `PanelAdapter`, normalized camera health, exclusive owned-process supervision, run-scoped terminal/button input gates |
 | Teleoperation | `embodied_ops.teleop` | Source-neutral target/status/feedback/command/episode schemas, lossy latest-state ZMQ PUB/SUB, idempotent commands, shared `CartesianClutchMapper` & `CartesianTargetGuard`, atomic manifests |
-| Dataset interoperability | `embodied_ops.datasets.lerobot` | LeRobot v3 payload-graph validation and format-only v3-to-v2.1 conversion; robot runtimes own schemas, task policy, and provenance |
+| Dataset interoperability | `embodied_ops.datasets` (`direct`, `lerobot`) | Atomic `AtomicLeRobotEpisode` staging/hardlink/commit transactions, LeRobot v3 payload-graph validation, and format-only v3-to-v2.1 conversion; robot runtimes own schemas, task policy, and provenance |
 
 ### Ownership Boundary
 
@@ -61,7 +62,7 @@ and explicit non-goals.
 
 ---
 
-## Runtime, Camera Preview & Guarded Skills (`v0.13`)
+## Runtime, Camera Preview & Guarded Skills (`v0.14`)
 
 ### Multi-arm snapshots & camera preview
 
