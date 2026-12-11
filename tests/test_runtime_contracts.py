@@ -1,4 +1,4 @@
-"""Tests for embodied_ops.runtime contracts, camera frames, and atomic session leases."""
+"""Tests for embodied_ops.runtime contracts and camera observation."""
 
 from __future__ import annotations
 
@@ -10,13 +10,7 @@ from embodied_ops.runtime import (
     ArmSample,
     ArmSpec,
     CameraFrame,
-    CommandLeaseUnavailableError,
-    CommandSequenceError,
-    FailClosedLeaseError,
     RobotSnapshot,
-    SessionExpiredError,
-    SessionLeaseManager,
-    SessionMode,
 )
 
 
@@ -134,131 +128,6 @@ def test_arm_sample_and_camera_frame_validation() -> None:
     assert frame.require_fresh(now_s=50.1, max_age_s=0.5) is frame
     with pytest.raises(RuntimeError, match="stale"):
         frame.require_fresh(now_s=51.0, max_age_s=0.5)
-
-
-def test_session_lease_atomic_command_strict_seq_and_dual_watchdog() -> None:
-    clock = [10.0]
-    events: list[tuple[str, str]] = []
-
-    mgr = SessionLeaseManager(
-        lease_timeout_s=1.0,
-        command_timeout_s=0.5,
-        monotonic=lambda: clock[0],
-        on_command_acquired=lambda sid: events.append(("acquired", sid)),
-        on_command_released=lambda sid, reason: events.append(("released", reason)),
-    )
-
-    obs = mgr.open(mode=SessionMode.OBSERVE, client_name="viewer")
-    cmd = mgr.open(mode=SessionMode.COMMAND, client_name="teleop")
-
-    with pytest.raises(CommandLeaseUnavailableError):
-        mgr.open(mode=SessionMode.COMMAND, client_name="rogue")
-
-    # First sequence MUST be 1 (Galaxea wire contract).
-    with pytest.raises(CommandSequenceError):
-        mgr.execute_command(
-            cmd.session_id, sequence=2, sent_monotonic_ns=1_000, dispatch=lambda: "bad"
-        )
-
-    assert (
-        mgr.execute_command(
-            cmd.session_id, sequence=1, sent_monotonic_ns=1_000, dispatch=lambda: "ok1"
-        )
-        == "ok1"
-    )
-    # Duplicate timestamp must be rejected (must strictly increase).
-    with pytest.raises(CommandSequenceError):
-        mgr.execute_command(
-            cmd.session_id, sequence=2, sent_monotonic_ns=1_000, dispatch=lambda: "dup"
-        )
-    assert (
-        mgr.execute_command(
-            cmd.session_id, sequence=2, sent_monotonic_ns=2_000, dispatch=lambda: "ok2"
-        )
-        == "ok2"
-    )
-
-    # Heartbeat does not extend independent command_timeout_s.
-    clock[0] = 10.4
-    mgr.heartbeat(cmd.session_id)
-    mgr.heartbeat(obs.session_id)
-    clock[0] = 10.6
-    with pytest.raises(SessionExpiredError):
-        mgr.execute_command(
-            cmd.session_id, sequence=3, sent_monotonic_ns=3_000, dispatch=lambda: "late"
-        )
-    assert events[-1] == ("released", "command_timeout")
-
-    # Dispatch error revokes command lease cleanly without committing seq.
-    cmd2 = mgr.open(mode=SessionMode.COMMAND, client_name="policy")
-    with pytest.raises(RuntimeError, match="bus_fault"):
-        mgr.execute_command(
-            cmd2.session_id,
-            sequence=1,
-            sent_monotonic_ns=5_000,
-            dispatch=lambda: (_ for _ in ()).throw(RuntimeError("bus_fault")),
-        )
-    assert events[-1] == ("released", "dispatch_error")
-    assert mgr.command_session_id is None
-    mgr.shutdown()
-
-
-def test_session_lease_blocks_reentrant_callbacks_and_latches_fail_closed() -> None:
-    mgr_holder: list[SessionLeaseManager] = []
-    reentrant_blocked = [False]
-
-    def on_acq(_sid: str) -> None:
-        try:
-            mgr_holder[0].open(mode=SessionMode.COMMAND, client_name="reentrant")
-        except CommandLeaseUnavailableError:
-            reentrant_blocked[0] = True
-
-    def on_rel(_sid: str, _reason: str) -> None:
-        # Must remain reserved during release callback.
-        with pytest.raises(CommandLeaseUnavailableError):
-            mgr_holder[0].open(mode=SessionMode.COMMAND, client_name="during-release")
-        raise OSError("relay lock failed")
-
-    mgr = SessionLeaseManager(on_command_acquired=on_acq, on_command_released=on_rel)
-    mgr_holder.append(mgr)
-    cmd = mgr.open(mode=SessionMode.COMMAND, client_name="teleop")
-    assert reentrant_blocked[0] is True
-
-    with pytest.raises(FailClosedLeaseError):
-        mgr.close_session(cmd.session_id)
-    with pytest.raises(FailClosedLeaseError):
-        mgr.open(mode=SessionMode.COMMAND, client_name="next")
-
-
-def test_session_lease_defers_close_during_dispatch_and_rejects_invalid_mode() -> None:
-    events: list[str] = []
-    mgr = SessionLeaseManager(
-        on_command_released=lambda _sid, reason: events.append(f"released:{reason}"),
-    )
-    with pytest.raises(ValueError, match="SessionMode"):
-        mgr.open(mode="observe", client_name="bad")  # type: ignore[arg-type]
-
-    cmd = mgr.open(mode=SessionMode.COMMAND, client_name="teleop")
-
-    def dispatch_while_closing() -> str:
-        # Concurrent close while dispatching must defer release until dispatch completes!
-        mgr.close_session(cmd.session_id, reason="concurrent_close")
-        assert events == []
-        with pytest.raises(CommandLeaseUnavailableError):
-            mgr.open(mode=SessionMode.COMMAND, client_name="competing")
-        return "dispatched"
-
-    assert (
-        mgr.execute_command(
-            cmd.session_id,
-            sequence=1,
-            sent_monotonic_ns=1_000,
-            dispatch=dispatch_while_closing,
-        )
-        == "dispatched"
-    )
-    assert events == ["released:concurrent_close"]
-    assert mgr.command_session_id is None
 
 
 def test_validate_finite_vector_checks_length_type_and_finiteness():

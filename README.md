@@ -38,9 +38,9 @@ python -m pip install "embodied-ops[teleop-foxglove]"
 
 | Area | Package / Module | Public contract |
 | --- | --- | --- |
-| Runtime observation & leases | `embodied_ops.runtime` | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader` / `FreshCameraReader`, stdlib `CameraPreviewHttpServer` (`/healthz`, `/{role}.mjpg`, `/snapshot/{role}.jpg`) + strict `HttpCameraReader`, and fail-closed `SessionLeaseManager` |
+| Runtime observation | `embodied_ops.runtime` | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader` / `FreshCameraReader` (`camera.py`), and stdlib `CameraPreviewHttpServer` (`/healthz`, `/{role}.mjpg`, `/snapshot/{role}.jpg`) + strict `HttpCameraReader` (`camera_http.py`) |
 | Guarded skills & MCP | `embodied_ops.skills` | Single-source `SkillRegistry`, atomic `SkillExecutionGate` (per-invocation `CancellationToken`, `stop_generation` epochs, `run_exclusive()`), stdlib `SkillHttpServer` + `run_skill_http_server` (`/healthz`, `/api/skills/{catalog,invoke,stop}`, `/api/camera/{role}.jpg`, plus robot routes), and bounded-pool `SkillMcpBridge` with dedicated stop fast-path |
-| Inference lifecycle | `embodied_ops.inference` | `InferenceEndpoint`, `InferenceProvider` / `ExternalEndpointProvider`, ownership-safe `ManagedInferenceLease` (borrowed-resource preservation, rollback preserving primary exceptions), `JointActionContract`, and strict stdlib `GraspGenHttpClient` |
+| Inference lifecycle | `embodied_ops.inference` | `InferenceEndpoint`, ownership-safe `ManagedInferenceLease` & `ManagedResource` (borrowed-resource preservation, rollback preserving primary exceptions), and strict stdlib `GraspGenHttpClient` |
 | CLI | `embodied_ops.console` | Stable `INFO`/`STEP`/`PASS`/`WARN`/`FAIL` presentation, shared hardware-check tables, human/JSON dataset reports, and live status lines |
 | Collection | `embodied_ops.collection` | Standard session/capture wording, Enter-to-Start/Save/Discard/Quit actions, reset-point policy, streaming leading-stillness trimming, portable experiment IDs, freshness and pair-skew checks |
 | Tasks & Evaluation | `embodied_ops.task_registry`, `evaluation` | Strict create-only JSON prompt catalogs, number/id/exact-prompt selection, deterministic `EvaluationPlan` slots, and portable progress summaries |
@@ -62,7 +62,7 @@ and explicit non-goals.
 
 ---
 
-## Runtime, Camera Preview & Guarded Skills (`v0.12`)
+## Runtime, Camera Preview & Guarded Skills (`v0.13`)
 
 ### Multi-arm snapshots & camera preview
 

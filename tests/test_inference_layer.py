@@ -3,44 +3,19 @@
 from __future__ import annotations
 
 import json
-import math
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 from embodied_ops.inference import (
-    ExternalEndpointProvider,
     GraspGenHttpClient,
     GraspGenHttpError,
     InferenceEndpoint,
     InferenceLeaseError,
-    JointActionContract,
     ManagedInferenceLease,
     ManagedResource,
 )
-
-
-def test_joint_action_contract_roundtrip_and_gripper_bounds() -> None:
-    ref = (0.1, -0.2, 0.3, 0.4, -0.5, 0.6)
-    abs_chunk = (
-        (0.15, -0.1, 0.3, 0.45, -0.5, 0.7),
-        (0.20, 0.0, 0.35, 0.50, -0.4, 0.8),
-    )
-    rel = JointActionContract.to_relative_chunk(ref, abs_chunk)
-    rebuilt = JointActionContract.to_absolute_chunk(ref, rel)
-    for step_orig, step_rebuilt in zip(abs_chunk, rebuilt):
-        assert step_rebuilt == pytest.approx(step_orig)
-
-    with pytest.raises(ValueError, match="finite"):
-        JointActionContract.to_relative_chunk(ref, ((math.nan,) * 6,))
-
-    assert JointActionContract.normalize_gripper(
-        52.0, min_value=0.0, max_value=104.0
-    ) == pytest.approx(0.5)
-    assert JointActionContract.denormalize_gripper(
-        0.5, min_value=0.0, max_value=104.0
-    ) == pytest.approx(52.0)
 
 
 def test_managed_inference_lease_borrowed_survival_rollback_and_primary_exc_preservation() -> None:
@@ -165,34 +140,30 @@ def test_graspgen_http_client_decodes_valid_and_structured_error_responses() -> 
     thread.start()
     try:
         base_url = f"http://127.0.0.1:{port}"
-        provider = ExternalEndpointProvider(
-            {"graspgen": InferenceEndpoint(url=base_url, protocol="http", model_id="graspgenx-v1")}
+        client = GraspGenHttpClient(base_url)
+        assert client.health()["model"] == "graspgenx-v1"
+        res = client.infer_from_depth_b64(
+            depth_mm_b64="AAAA",
+            height=480,
+            width=640,
+            fx=600.0,
+            fy=600.0,
+            cx=320.0,
+            cy=240.0,
+            bbox_xyxy=(10, 20, 100, 120),
         )
-        with provider.acquire("graspgen") as ep:
-            client = GraspGenHttpClient(ep.url)
-            assert client.health()["model"] == "graspgenx-v1"
-            res = client.infer_from_depth_b64(
-                depth_mm_b64="AAAA",
-                height=480,
-                width=640,
-                fx=600.0,
-                fy=600.0,
-                cx=320.0,
-                cy=240.0,
-                bbox_xyxy=(10, 20, 100, 120),
-            )
-            assert res["ok"] is True
+        assert res["ok"] is True
 
-            mode[0] = "422"
-            with pytest.raises(GraspGenHttpError) as exc_info:
-                client.infer_from_pointcloud(object_pc=[(0.1, 0.2, 0.5)])
-            assert exc_info.value.status_code == 422
-            assert "point cloud too sparse" in exc_info.value.detail
+        mode[0] = "422"
+        with pytest.raises(GraspGenHttpError) as exc_info:
+            client.infer_from_pointcloud(object_pc=[(0.1, 0.2, 0.5)])
+        assert exc_info.value.status_code == 422
+        assert "point cloud too sparse" in exc_info.value.detail
 
-            for bad_mode in ("html", "empty", "list"):
-                mode[0] = bad_mode
-                with pytest.raises(GraspGenHttpError):
-                    client.health()
+        for bad_mode in ("html", "empty", "list"):
+            mode[0] = bad_mode
+            with pytest.raises(GraspGenHttpError):
+                client.health()
     finally:
         httpd.shutdown()
         httpd.server_close()

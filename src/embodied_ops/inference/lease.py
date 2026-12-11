@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from .contracts import InferenceEndpoint
@@ -222,33 +221,3 @@ class ManagedInferenceLease:
         if errors and exc_type is None:
             detail = "; ".join(f"{name}: {err}" for name, err in errors)
             raise InferenceLeaseError(f"inference lease cleanup failed: {detail}")
-
-
-class ExternalEndpointProvider:
-    """Provider backed by already-running external inference endpoints."""
-
-    def __init__(
-        self,
-        endpoints: Mapping[str, InferenceEndpoint],
-        *,
-        verify: Callable[[InferenceEndpoint], None] | None = None,
-    ) -> None:
-        self._endpoints = dict(endpoints)
-        self._verify = verify
-
-    def profiles(self) -> tuple[str, ...]:
-        return tuple(sorted(self._endpoints))
-
-    def acquire(self, profile_id: str) -> AbstractContextManager[InferenceEndpoint]:
-        if profile_id not in self._endpoints:
-            valid = ", ".join(sorted(self._endpoints))
-            raise KeyError(f"unknown inference profile {profile_id!r}; expected one of: {valid}")
-        endpoint = self._endpoints[profile_id]
-
-        @contextmanager
-        def _cm():
-            if self._verify is not None:
-                self._verify(endpoint)
-            yield endpoint
-
-        return _cm()
