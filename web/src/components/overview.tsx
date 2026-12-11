@@ -38,7 +38,6 @@ export function Overview({
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const features = new Set(capabilities.features ?? [])
   const hasCollection = features.has("collection")
-  const hasExports = features.has("collection_exports")
   const cameraList: CameraDescriptor[] =
     capabilities.cameras && capabilities.cameras.length > 0
       ? capabilities.cameras
@@ -61,7 +60,6 @@ export function Overview({
           <Collection
             status={workflowStatus}
             enabled={controlEnabled === true}
-            pollExports={hasExports}
             registry={registry}
             confirm={confirm}
             openOperations={openOperations}

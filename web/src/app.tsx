@@ -49,14 +49,26 @@ function groupSummaryTone(group: StatusGroup): StatusTone {
   return "neutral"
 }
 
+type ExportOverview = {
+  pending: number
+  latest: {
+    task?: string | null
+    state: "queued" | "exported" | "needs_review" | "failed" | "stationary"
+    detail?: string | null
+    stored_frames?: number | null
+  } | null
+}
+
 function TopbarStatus({
   telemetry,
   error,
   pollDevices,
+  exports,
 }: {
   telemetry: Telemetry | null
   error?: string
   pollDevices: boolean
+  exports?: ExportOverview | null
 }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -118,6 +130,25 @@ function TopbarStatus({
     return true
   })
 
+  const pendingExports = exports?.pending ?? 0
+  const latestExport = exports?.latest ?? null
+  const exportAlertTone: StatusTone | null =
+    pendingExports > 0
+      ? "warning"
+      : latestExport?.state === "failed"
+        ? "error"
+        : latestExport?.state === "needs_review"
+          ? "warning"
+          : null
+  const exportChipLabel =
+    pendingExports > 0
+      ? `Export (${pendingExports})`
+      : latestExport?.state === "failed"
+        ? "Export err"
+        : latestExport?.state === "needs_review"
+          ? "Export review"
+          : null
+
   return (
     <div className="system-status-wrap" ref={wrapRef}>
       <button
@@ -144,6 +175,12 @@ function TopbarStatus({
             {telemetry.robot_live ? "Live" : "Connected"}
           </span>
         )}
+        {exportChipLabel && exportAlertTone && (
+          <span className="system-dot-item" data-tone={exportAlertTone}>
+            <span className="system-dot" data-tone={exportAlertTone} aria-hidden="true" />
+            {exportChipLabel}
+          </span>
+        )}
       </button>
 
       {open && (
@@ -166,6 +203,47 @@ function TopbarStatus({
               </div>
             </div>
           ))}
+          {(pendingExports > 0 || latestExport) && (
+            <div className="system-status-row">
+              <dt>Export</dt>
+              <div className="system-status-badges">
+                {pendingExports > 0 ? (
+                  <Status tone="warning">{pendingExports} pending</Status>
+                ) : latestExport ? (
+                  <Status
+                    tone={
+                      latestExport.state === "exported"
+                        ? "ok"
+                        : latestExport.state === "failed"
+                          ? "error"
+                          : latestExport.state === "needs_review"
+                            ? "warning"
+                            : "neutral"
+                    }
+                    title={latestExport.detail || undefined}
+                  >
+                    {[
+                      latestExport.state === "exported"
+                        ? "Exported"
+                        : latestExport.state === "failed"
+                          ? "Failed"
+                          : latestExport.state === "needs_review"
+                            ? "Needs review"
+                            : latestExport.state === "stationary"
+                              ? "Stationary"
+                              : "Queued",
+                      latestExport.task,
+                      latestExport.stored_frames != null
+                        ? `${latestExport.stored_frames.toLocaleString()} frames`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Status>
+                ) : null}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -181,8 +259,12 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
   const hasSignals = features.has("signals")
   const hasLeader = features.has("leader_joints")
   const hasDevicesEndpoint = features.has("devices")
+  const hasExports = features.has("collection_exports")
 
   const { value: telemetry, error } = usePoll<Telemetry>("/api/state", 500)
+  const wf = normalizeWorkflow(telemetry?.workflow)
+  const activeRun = wf?.available && wf.active ? wf : null
+  const { value: exportOverview } = usePoll<ExportOverview>("/api/collection/exports", 3000, hasExports && !activeRun)
   const registry = useCatalog(hasOperations || features.has("collection") || hasInference)
   const { confirm, dialog } = useConfirm()
   const { theme, toggleTheme } = useTheme()
@@ -193,8 +275,6 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
   const [tab, setTab] = useState(initialTab)
   const [visited, setVisited] = useState(new Set([initialTab]))
 
-  const wf = normalizeWorkflow(telemetry?.workflow)
-  const activeRun = wf?.available && wf.active ? wf : null
   const controlEnabled = telemetry?.control_enabled ?? capabilities.control_enabled ?? true
   const startCameraAction = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
   const wfAvail = wf?.available ? wf : null
@@ -297,6 +377,7 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
               telemetry={telemetry}
               error={error}
               pollDevices={hasDevicesEndpoint}
+              exports={exportOverview}
             />
             <button
               type="button"

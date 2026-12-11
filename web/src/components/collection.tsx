@@ -5,7 +5,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { CollectionSetup, Destination } from "@/components/task-picker"
-import { json, useCommand, usePoll } from "@/lib/api"
+import { json, useCommand } from "@/lib/api"
 import type { useCatalog } from "@/lib/catalog"
 import { inputGate, type CollectionStatus } from "@/lib/contracts"
 
@@ -30,19 +30,6 @@ const confirmations: Record<string, Parameters<Confirm>[0]> = {
   stop: { title: "End session", description: "End this collection and stop its active runner.", action: "End session" },
 }
 
-type ExportOverview = {
-  pending: number
-  latest: { task: string; state: "queued" | "exported" | "needs_review" | "failed" | "stationary"; detail?: string; stored_frames?: number } | null
-}
-
-const exportLabels: Record<NonNullable<ExportOverview["latest"]>["state"], { label: string; tone?: Tone }> = {
-  queued: { label: "Export pending" },
-  exported: { label: "Exported", tone: "ok" },
-  needs_review: { label: "Needs review", tone: "warning" },
-  failed: { label: "Export failed", tone: "error" },
-  stationary: { label: "No movement detected" },
-}
-
 function recordingClock(seconds: number) {
   const elapsed = Math.floor(seconds)
   const fields = [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60]
@@ -52,14 +39,12 @@ function recordingClock(seconds: number) {
 export function Collection({
   status,
   enabled,
-  pollExports,
   registry,
   confirm,
   openOperations,
 }: {
   status?: CollectionStatus
   enabled: boolean
-  pollExports: boolean
   registry: ReturnType<typeof useCatalog>
   confirm: Confirm
   openOperations: () => void
@@ -67,11 +52,6 @@ export function Collection({
   const command = useCommand()
   const workflow = status?.available ? status : null
   const session = workflow?.workflow === "collect" ? workflow : null
-  const { value: exports } = usePoll<ExportOverview>(
-    "/api/collection/exports",
-    2500,
-    pollExports && !workflow?.active,
-  )
   const driver = workflow?.active && workflow.workflow === "driver" ? workflow : null
   const revision = workflow ? `${workflow.run_id}:${workflow.revision}` : null
   const [submitted, setSubmitted] = useState<string | null>(null)
@@ -93,7 +73,6 @@ export function Collection({
   const episode = progress.find(({ id }) => id === "collection")
   const elapsed = progress.find(({ id }) => id === "capture")?.current
   const lastSaved = progress.find(({ id }) => id === "raw-saved")?.detail
-  const lastExport = exports?.latest
   const activity = episode?.phase || progress.at(-1)?.phase
   const phase = session?.input_phase || (activity === "ready" ? "" : activity) || ""
   const display = session ? phases[session.state] || phases[phase] || { label: "Starting" } : null
@@ -199,14 +178,6 @@ export function Collection({
             <div className="collection-failed">
               <Status role="status" tone="error">Collection failed</Status>
               <Button variant="ghost" size="sm" onClick={openOperations}>View error <ArrowRight /></Button>
-            </div>
-          )}
-          {lastExport && (
-            <div className="capture-status" aria-live="polite">
-              <Status tone={exportLabels[lastExport.state].tone}>{exportLabels[lastExport.state].label}</Status>
-              <span>{lastExport.task}</span>
-              {lastExport.detail && <span>{lastExport.detail}</span>}
-              {(exports?.pending ?? 0) > 1 && <span>{exports?.pending} pending</span>}
             </div>
           )}
         </>
