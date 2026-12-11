@@ -13,16 +13,10 @@ import {
   type CameraDescriptor,
   type CameraHealthEntry,
   type Diagnostic,
+  type StatusGroup,
   type Telemetry,
   type WorkspaceCapabilities,
 } from "@/lib/contracts"
-
-const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
-export function subscribeTheme(update: () => void) {
-  systemTheme.addEventListener("change", update)
-  return () => systemTheme.removeEventListener("change", update)
-}
-export const isDark = () => systemTheme.matches
 
 export function Overview({
   capabilities,
@@ -42,7 +36,7 @@ export function Overview({
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const features = new Set(capabilities.features ?? [])
   const hasCollection = features.has("collection")
-  const hasTaskPicker = features.has("task_picker")
+  const hasExports = features.has("collection_exports")
   const hasDevicesEndpoint = features.has("devices")
   const cameraList: CameraDescriptor[] =
     capabilities.cameras && capabilities.cameras.length > 0
@@ -54,17 +48,17 @@ export function Overview({
   return (
     <div className="collection-page">
       {telemetry?.alert?.active && <AlertBanner alert={telemetry.alert} />}
-      {telemetry?.sides ? (
-        <BimanualStatus telemetry={telemetry} />
-      ) : (
-        <ArmStatus telemetry={telemetry} active={active && hasDevicesEndpoint} />
-      )}
+      <StatusBar
+        groups={telemetry?.status_groups}
+        telemetry={telemetry}
+        pollDevices={active && hasDevicesEndpoint}
+      />
       <div className="overview-grid">
         {hasCollection && (
           <Collection
             status={workflowStatus}
             enabled={controlEnabled === true}
-            useTaskPicker={hasTaskPicker}
+            pollExports={hasExports}
             registry={registry}
             confirm={confirm}
             openOperations={openOperations}
@@ -140,82 +134,67 @@ function AlertBanner({ alert }: { alert: NonNullable<Telemetry["alert"]> }) {
   )
 }
 
-function BimanualStatus({ telemetry }: { telemetry: Telemetry }) {
-  const sides = telemetry.sides ?? {}
-  const twin = telemetry.twin
-  return (
-    <dl className="device-bar" aria-label="Bimanual arm status">
-      {(["left", "right"] as const).map((side) => {
-        const info = sides[side]
-        return (
-          <div key={side}>
-            <dt>{side === "left" ? "Left Pair" : "Right Pair"}</dt>
-            <dd>
-              <Status tone={info?.online ? "ok" : "neutral"}>
-                {info?.online ? `${info.rate_hz.toFixed(0)} Hz` : "Idle"}
-              </Status>
-            </dd>
-            <dd>
-              <Status tone={info?.online ? "ok" : "neutral"}>
-                {info?.arm_rms_deg != null ? `RMS ${info.arm_rms_deg.toFixed(1)}°` : "No telemetry"}
-              </Status>
-            </dd>
-          </div>
-        )
-      })}
-      {twin?.available && (
-        <div>
-          <dt>Clearance</dt>
-          <dd>
-            <Status tone={twin.collision ? "error" : "ok"}>
-              {twin.collision
-                ? "Collision"
-                : twin.min_desk_clearance_mm != null
-                  ? `Desk ${twin.min_desk_clearance_mm.toFixed(0)} mm`
-                  : "Clear"}
-            </Status>
-          </dd>
-          <dd>
-            <Status tone={twin.collision ? "error" : "neutral"}>
-              {twin.min_self_clearance_mm != null ? `Self ${twin.min_self_clearance_mm.toFixed(0)} mm` : twin.pose_source}
-            </Status>
-          </dd>
-        </div>
-      )}
-      {telemetry.skill_server && (
-        <div>
-          <dt>Skill Server</dt>
-          <dd>
-            <Status tone={telemetry.skill_server.online ? "ok" : "neutral"}>
-              {telemetry.skill_server.online
-                ? `Online (${telemetry.skill_server.backend || "ready"})`
-                : "Offline"}
-            </Status>
-          </dd>
-        </div>
-      )}
-    </dl>
-  )
-}
+function StatusBar({
+  groups,
+  telemetry,
+  pollDevices,
+}: {
+  groups?: StatusGroup[]
+  telemetry: Telemetry | null
+  pollDevices: boolean
+}) {
+  const { value: presence } = usePoll<ArmPresence>("/api/devices", 1500, pollDevices)
 
-function ArmStatus({ telemetry, active }: { telemetry: Telemetry | null; active: boolean }) {
-  const { value: presence } = usePoll<ArmPresence>("/api/devices", 1500, active)
+  const resolved: StatusGroup[] =
+    groups && groups.length > 0
+      ? groups.map((group) => {
+          if (!presence) return group
+          const key = group.label.toLowerCase().includes("leader")
+            ? "leader"
+            : group.label.toLowerCase().includes("follower")
+              ? "follower"
+              : null
+          if (!key || !(key in presence)) return group
+          const usb = presence[key]
+          return {
+            label: group.label,
+            badges: [
+              {
+                text: usb === true ? "USB detected" : usb === false ? "USB missing" : "USB unknown",
+                tone: usb ? "ok" : "neutral",
+              },
+              ...group.badges,
+            ],
+          }
+        })
+      : telemetry?.skill_server
+        ? [
+            {
+              label: "Skill Server",
+              badges: [
+                {
+                  text: telemetry.skill_server.online
+                    ? `Online (${telemetry.skill_server.backend || "ready"})`
+                    : "Offline",
+                  tone: telemetry.skill_server.online ? "ok" : "neutral",
+                },
+              ],
+            },
+          ]
+        : []
+
+  if (resolved.length === 0) return null
 
   return (
-    <dl className="device-bar" aria-label="Arm status">
-      {(["leader", "follower"] as const).map((arm) => (
-        <div key={arm}>
-          <dt>{arm === "leader" ? "SO Leader" : "A1 Follower"}</dt>
-          <dd>
-            <Status tone={presence?.[arm] ? "ok" : "neutral"}>
-              {presence?.[arm] === true ? "USB detected" : presence?.[arm] === false ? "USB missing" : "USB unknown"}
-            </Status>
-          </dd>
-          <dd>
-            <Status tone={telemetry?.devices?.[arm] ? "ok" : "neutral"}>
-              {telemetry?.devices?.[arm] === true ? "Live feedback" : telemetry?.devices?.[arm] === false ? "No feedback" : "Feedback unknown"}
-            </Status>
-          </dd>
+    <dl className="device-bar" aria-label="Robot status">
+      {resolved.map((group) => (
+        <div key={group.label}>
+          <dt>{group.label}</dt>
+          {group.badges.map((badge, index) => (
+            <dd key={index}>
+              <Status tone={badge.tone ?? "neutral"}>{badge.text}</Status>
+            </dd>
+          ))}
         </div>
       ))}
     </dl>

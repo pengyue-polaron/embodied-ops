@@ -128,14 +128,17 @@ export function CollectionSetup({ disabled, driverRunId, registry, selectedId, o
     void command.run(async () => {
       if (!(await confirm({
         title: "Start collection",
-        description: "Both arms will reset, then recording starts. Clear the work area and hold still until Recording appears.",
-        action: "Reset and record",
+        description: "The robot will prepare for collection, then recording starts. Clear the work area before continuing.",
+        action: "Start collection",
       }))) return
-      await json("/api/collect", {
+      await json("/api/start", {
         values: {
-          config,
-          task_id: selected.id,
-          ...(driverRunId && { driver_run_id: driverRunId }),
+          workflow: "collect",
+          values: {
+            config,
+            task_id: selected.id,
+            ...(driverRunId && { driver_run_id: driverRunId }),
+          },
         },
         timeoutMs: DRIVER_HANDOFF_TIMEOUT_MS,
       })

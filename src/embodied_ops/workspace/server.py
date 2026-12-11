@@ -19,11 +19,13 @@ from .contracts import (
     CapabilityUnavailable,
     JsonObject,
     ServiceUnavailable,
+    TaskLibraryProvider,
     TelemetryProvider,
+    TwinProvider,
     WorkflowProvider,
     WorkspaceCapabilities,
 )
-from .proxies import mount_mjpeg_proxy, mount_skill_proxy, mount_viser_proxy
+from .proxies import mount_mjpeg_proxy, mount_skill_proxy
 
 DEFAULT_ASSET_ROOT = Path(__file__).with_name("assets")
 DEFAULT_MAX_BODY_BYTES = 256 * 1024
@@ -45,8 +47,6 @@ class WorkspaceConfig:
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
     mjpeg_fps: float = 10.0
     skill_server_url: str | None = None
-    viser_url: str | None = None
-    viser_protocol: str | None = None
     mjpeg_proxy_urls: Mapping[str, str] | None = None
     csp_extra_directives: str | None = None
 
@@ -88,6 +88,8 @@ def create_workspace_app(
     workflow: WorkflowProvider | None = None,
     telemetry: TelemetryProvider | None = None,
     cameras: CameraStreamProvider | None = None,
+    task_library: TaskLibraryProvider | None = None,
+    twin: TwinProvider | None = None,
     extra_routes: Callable[[web.Application, AuthPolicy], None] | None = None,
     on_cleanup: Callable[[], None] | None = None,
 ) -> web.Application:
@@ -372,14 +374,52 @@ def create_workspace_app(
     if config.skill_server_url:
         mount_skill_proxy(app, config.skill_server_url, auth=active_auth)
 
-    # Optional Viser 3D proxy
-    if config.viser_url and config.viser_protocol:
-        mount_viser_proxy(
-            app,
-            config.viser_url,
-            protocol=config.viser_protocol,
-            auth=active_auth,
-        )
+    # Optional unified Collection Task Library (/api/collection/tasks)
+    if task_library is not None:
+
+        async def _list_tasks(_request: web.Request) -> web.Response:
+            try:
+                return web.json_response(
+                    await asyncio.to_thread(task_library.list_tasks), headers=_NO_STORE
+                )
+            except Exception as exc:
+                return _call_error_response(exc)
+
+        async def _register_task(request: web.Request) -> web.Response:
+            require_same_origin(request, strict=active_auth.strict_origin)
+            try:
+                payload = await _read_json_object(request)
+                result = await asyncio.to_thread(task_library.register_task, payload)
+                return web.json_response(result, headers=_NO_STORE)
+            except Exception as exc:
+                return _call_error_response(exc)
+
+        app.router.add_get("/api/collection/tasks", _list_tasks)
+        app.router.add_post("/api/collection/tasks", _register_task)
+
+    # Optional unified 3D Twin IK/FK routes (/api/ik/solve, /api/fk/check)
+    if twin is not None:
+
+        async def _solve_ik(request: web.Request) -> web.Response:
+            require_same_origin(request, strict=active_auth.strict_origin)
+            try:
+                payload = await _read_json_object(request)
+                result = await asyncio.to_thread(twin.solve_ik, payload)
+                return web.json_response(result, headers=_NO_STORE)
+            except Exception as exc:
+                return _call_error_response(exc)
+
+        async def _check_fk(request: web.Request) -> web.Response:
+            require_same_origin(request, strict=active_auth.strict_origin)
+            try:
+                payload = await _read_json_object(request)
+                result = await asyncio.to_thread(twin.check_fk, payload)
+                return web.json_response(result, headers=_NO_STORE)
+            except Exception as exc:
+                return _call_error_response(exc)
+
+        app.router.add_post("/api/ik/solve", _solve_ik)
+        app.router.add_post("/api/fk/check", _check_fk)
 
     # Robot-specific extension routes
     if extra_routes is not None:
@@ -402,6 +442,8 @@ def run_workspace(
     workflow: WorkflowProvider | None = None,
     telemetry: TelemetryProvider | None = None,
     cameras: CameraStreamProvider | None = None,
+    task_library: TaskLibraryProvider | None = None,
+    twin: TwinProvider | None = None,
     extra_routes: Callable[[web.Application, AuthPolicy], None] | None = None,
     on_startup_message: str | None = None,
     on_cleanup: Callable[[], None] | None = None,
@@ -413,6 +455,8 @@ def run_workspace(
         workflow=workflow,
         telemetry=telemetry,
         cameras=cameras,
+        task_library=task_library,
+        twin=twin,
         extra_routes=extra_routes,
         on_cleanup=on_cleanup,
     )

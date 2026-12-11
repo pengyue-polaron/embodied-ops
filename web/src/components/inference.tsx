@@ -3,6 +3,7 @@ import { FormMessage, Status, WorkflowLog, type Confirm } from "@/components/fee
 import { InferenceCameraPreview } from "@/components/inference-camera-preview"
 import { Camera } from "@/components/overview"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -12,8 +13,10 @@ import {
   isCameraLive,
   isCameraOnline,
   type CameraDescriptor,
+  type FieldValue,
   type FormValues,
   type Telemetry,
+  type WorkflowField,
   type WorkflowStatus,
   type WorkspaceCapabilities,
 } from "@/lib/contracts"
@@ -21,6 +24,35 @@ import {
 const stateLabels: Record<string, string> = {
   idle: "Idle", running: "Running", stopping: "Stopping",
   succeeded: "Completed", failed: "Failed", stopped: "Stopped",
+}
+
+function defaultFieldValue(field: WorkflowField, current: FormValues): FieldValue {
+  if (field.type === "checkbox") return field.default === true
+  if (typeof field.default === "string" && field.default !== "") return field.default
+  if (field.type === "select" && field.required !== false) {
+    const opts = fieldOptions(field, current)
+    if (opts.length > 0 && field.name !== "task") return opts[0].value
+  }
+  return ""
+}
+
+function resolveInferenceValues(fields: WorkflowField[], overrides: FormValues): FormValues {
+  const out: FormValues = {}
+  for (const field of fields) {
+    if (field.name in overrides) {
+      out[field.name] = overrides[field.name]
+    } else {
+      out[field.name] = defaultFieldValue(field, out)
+    }
+    if (field.type === "select") {
+      const opts = fieldOptions(field, out)
+      const val = String(out[field.name] ?? "")
+      if (val !== "" && !opts.some(({ value }) => value === val)) {
+        out[field.name] = field.name === "task" || field.required === false ? "" : (opts[0]?.value ?? "")
+      }
+    }
+  }
+  return out
 }
 
 export default function Inference({ capabilities, active, telemetry, confirm, registry }: {
@@ -35,46 +67,34 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
   const { value: snapshot, error } = usePoll<WorkflowStatus>("/api/status", 500, active)
   const start = useCommand()
   const stop = useCommand()
-  const [task, setTask] = useState("")
-  const [collectionInput, setCollectionInput] = useState<string>()
-  const [weightsInput, setWeightsInput] = useState<string>()
-  const [maxStepsInput, setMaxStepsInput] = useState<string>()
-  const [replanInput, setReplanInput] = useState<string>()
+  const [overrides, setOverrides] = useState<FormValues>({})
   const [previousRun, setPreviousRun] = useState<string | null>(null)
   const [stopRequested, setStopRequested] = useState("")
-  const taskId = useId()
-  const replanId = useId()
-  const collectionId = useId()
-  const weightsId = useId()
-  const maxStepsId = useId()
+
   const form = registry.catalog?.workflows.find(({ id }) => id === "inference")
-  const collectionField = form?.fields.find(({ name }) => name === "collection")
-  const weightsField = form?.fields.find(({ name }) => name === "weights")
-  const taskField = form?.fields.find(({ name }) => name === "task")
-  const replanField = form?.fields.find(({ name }) => name === "steps_per_chunk")
-  const maxStepsField = form?.fields.find(({ name }) => name === "max_steps")
-  const collection = collectionInput ?? String(collectionField?.default ?? "")
-  const weightsOptions = weightsField ? fieldOptions(weightsField, { collection }) : []
-  const desiredWeights = weightsInput ?? String(weightsField?.default ?? "")
-  const weights = weightsOptions.find(({ value }) => value === desiredWeights) ?? weightsOptions[0]
-  const tasks = taskField ? fieldOptions(taskField, { collection }) : []
-  const selected = tasks.find(({ value }) => value === task)
-  const taskRequired = taskField ? taskField.required !== false : false
-  const replanSteps = replanInput ?? String(replanField?.default ?? "")
-  const maxSteps = maxStepsInput ?? String(maxStepsField?.default ?? "")
-  const validMaxSteps = maxSteps === "" || (/^[0-9]+$/.test(maxSteps) && Number.isSafeInteger(Number(maxSteps)) && Number(maxSteps) > 0)
-  const ready = !!form && (!taskRequired || !!selected || task.trim() !== "") && (!weightsField || !!weights) && validMaxSteps
+  const fields = (form?.fields ?? []).filter(({ name }) => name !== "mode")
+  const values = resolveInferenceValues(fields, overrides)
+
+  const invalidNumber = fields.some((field) => {
+    if (field.type !== "number" && field.name !== "max_steps") return false
+    const raw = String(values[field.name] ?? "").trim()
+    return raw !== "" && (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) <= 0)
+  })
+  const missingRequired = fields.some((field) => {
+    if (field.required === false || field.type === "checkbox") return false
+    return String(values[field.name] ?? "").trim() === ""
+  })
+  const ready = !!form && !missingRequired && !invalidNumber
+
   const launchValues: FormValues = {}
-  if (taskField && (selected || task.trim())) launchValues.task = task
-  if (collectionField) launchValues.collection = collection
-  if (weights) launchValues.weights = weights.value
-  if (replanField) launchValues.steps_per_chunk = replanSteps
-  if (maxStepsField && maxSteps) launchValues.max_steps = maxSteps
-  const executionDescription = [
-    weights?.label,
-    maxStepsField ? (maxSteps ? `Up to ${Number(maxSteps)} action steps` : "No step limit") : "",
-    replanField ? `Replan every ${replanSteps}` : "",
-  ].filter(Boolean).join(" · ")
+  for (const field of fields) {
+    const val = values[field.name]
+    if (typeof val === "boolean") {
+      launchValues[field.name] = val
+    } else if (typeof val === "string" && val.trim() !== "") {
+      launchValues[field.name] = val.trim()
+    }
+  }
 
   const resetForm = registry.catalog?.workflows.find(({ id }) => id === "reset")
   const resetValues: FormValues | null = resetForm
@@ -109,13 +129,23 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
       ? capabilities.cameras
       : Object.keys(telemetry?.cameras ?? {}).map((id) => ({ id, label: id }))
 
-  function launch(workflow: "inference" | "reset", values: FormValues, motion?: { title: string; description: string }) {
+  function updateField(name: string, next: FieldValue) {
+    setOverrides((prev) => {
+      const updated: FormValues = { ...prev, [name]: next }
+      for (const dependent of fields) {
+        if (dependent.depends_on === name) delete updated[dependent.name]
+      }
+      return updated
+    })
+  }
+
+  function launch(workflow: "inference" | "reset", payload: FormValues, motion?: { title: string; description: string }) {
     if (!canStart || !snapshot) return
     const runId = snapshot.run_id
     void start.run(async () => {
       if (motion && !(await confirm({ ...motion, action: motion.title }))) return
       stop.setMessage(undefined)
-      await json("/api/start", { values: { workflow, values } })
+      await json("/api/start", { values: { workflow, values: payload } })
       setPreviousRun(runId)
     })
   }
@@ -138,87 +168,26 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
             {registry.error && <Button variant="secondary" size="sm" onClick={registry.retry}>Reload configuration</Button>}
             {registry.catalog && !form && <p className="muted">No inference workflow configured.</p>}
             {form && (
-              <>
-                {collectionField && weightsField ? (
-                  <div className="inference-fields-row" data-collection>
-                    <div className="field">
-                      <Label htmlFor={collectionId}>{collectionField.label}</Label>
-                      <NativeSelect id={collectionId} value={collection} disabled={!canStart}
-                        onChange={(event) => {
-                          setCollectionInput(event.currentTarget.value)
-                          setWeightsInput(undefined)
-                          setTask("")
-                        }}>
-                        {collectionField.options?.map(({ value, label }) => (
-                          <NativeSelectOption key={value} value={value}>{label ?? value}</NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                    </div>
-                    <div className="field">
-                      <Label htmlFor={weightsId}>{weightsField.label}</Label>
-                      <NativeSelect id={weightsId} value={weights?.value ?? ""} disabled={!canStart}
-                        onChange={(event) => setWeightsInput(event.currentTarget.value)}>
-                        {weightsOptions.map(({ value, label }) => (
-                          <NativeSelectOption key={value} value={value}>{label ?? value}</NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                    </div>
-                  </div>
-                ) : weightsField ? (
-                  <div className="field">
-                    <Label htmlFor={weightsId}>{weightsField.label}</Label>
-                    <NativeSelect id={weightsId} value={weights?.value ?? ""} disabled={!canStart}
-                      onChange={(event) => setWeightsInput(event.currentTarget.value)}>
-                      {weightsOptions.map(({ value, label }) => (
-                        <NativeSelectOption key={value} value={value}>{label ?? value}</NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </div>
-                ) : null}
-                {taskField && (
-                  <div className="field">
-                    <Label htmlFor={taskId}>{taskField.label || "Task"}</Label>
-                    <NativeSelect id={taskId} value={task} disabled={!canStart} onChange={(event) => setTask(event.currentTarget.value)}>
-                      <NativeSelectOption value="">Select a task</NativeSelectOption>
-                      {tasks.map(({ value, label }) => (
-                        <NativeSelectOption key={value} value={value}>{(label || value).replace(/^((?:OOD · )?)Put the /, "$1")}</NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </div>
-                )}
-                {(replanField || maxStepsField) && (
-                  <div className="inference-fields-row">
-                    {replanField && (
-                      <div className="field">
-                        <Label htmlFor={replanId}>{replanField.label}</Label>
-                        <NativeSelect id={replanId} value={replanSteps} disabled={!canStart}
-                          onChange={(event) => setReplanInput(event.currentTarget.value)}>
-                          {replanField.options?.map(({ value, label }) => (
-                            <NativeSelectOption key={value} value={value}>{label ?? value}</NativeSelectOption>
-                          ))}
-                        </NativeSelect>
-                      </div>
-                    )}
-                    {maxStepsField && (
-                      <div className="field">
-                        <Label htmlFor={maxStepsId}>{maxStepsField.label}</Label>
-                        <Input id={maxStepsId} type="number" inputMode="numeric" min={1} step={1}
-                          value={maxSteps} placeholder="Unlimited" disabled={!canStart} aria-invalid={!validMaxSteps}
-                          onChange={(event) => setMaxStepsInput(event.currentTarget.value)} />
-                      </div>
-                    )}
-                  </div>
-                )}
-                {!validMaxSteps && <FormMessage message={{ text: "Enter a positive whole number of steps.", error: true }} />}
-              </>
+              <div className="inference-schema-grid">
+                {fields.map((field) => (
+                  <InferenceField
+                    key={field.name}
+                    field={field}
+                    values={values}
+                    disabled={!canStart}
+                    onChange={(val) => updateField(field.name, val)}
+                  />
+                ))}
+              </div>
             )}
+            {invalidNumber && <FormMessage message={{ text: "Enter a positive whole number.", error: true }} />}
             <div className="workflow-actions">
               <Button variant="secondary" disabled={!canStart || !ready}
                 onClick={() => launch("inference", { ...launchValues, mode: "dry-run" })}>Dry run</Button>
               <Button disabled={!canStart || !ready}
                 onClick={() => launch("inference", { ...launchValues, mode: "run" }, {
                   title: "Start inference",
-                  description: `Start policy inference on ${capabilities.title}. Clear the work area before running${selected?.label || task ? ` “${selected?.label ?? task}”` : ""}. ${executionDescription}`.trim(),
+                  description: `Start policy inference on ${capabilities.title}. Clear the work area before continuing.`,
                 })}>Start inference</Button>
               <Button variant="destructive" disabled={!canStop} onClick={stopRun}>Stop</Button>
               {canReset && (
@@ -278,6 +247,67 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
             })}
           </div>
         </section>
+      )}
+    </div>
+  )
+}
+
+function InferenceField({
+  field,
+  values,
+  disabled,
+  onChange,
+}: {
+  field: WorkflowField
+  values: FormValues
+  disabled: boolean
+  onChange: (value: FieldValue) => void
+}) {
+  const id = useId()
+  const value = values[field.name] ?? ""
+  const options = fieldOptions(field, values)
+  const isNumeric = field.type === "number" || field.name === "max_steps"
+
+  if (field.type === "checkbox") {
+    return (
+      <Label className="check-field">
+        <Checkbox checked={value === true} disabled={disabled} onCheckedChange={(next) => onChange(next === true)} />
+        {field.label}
+      </Label>
+    )
+  }
+
+  return (
+    <div className="field">
+      <Label htmlFor={id}>{field.label}</Label>
+      {field.type === "select" ? (
+        <NativeSelect
+          id={id}
+          value={String(value)}
+          disabled={disabled}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        >
+          {(field.name === "task" || field.required === false || !options.some(({ value: v }) => v === String(value))) && (
+            <NativeSelectOption value="">Select {field.label.toLowerCase()}</NativeSelectOption>
+          )}
+          {options.map(({ value: optVal, label }) => (
+            <NativeSelectOption key={optVal} value={optVal}>
+              {(label || optVal).replace(/^((?:OOD · )?)Put the /, "$1")}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      ) : (
+        <Input
+          id={id}
+          type={isNumeric ? "number" : "text"}
+          inputMode={isNumeric ? "numeric" : undefined}
+          min={isNumeric ? 1 : undefined}
+          step={isNumeric ? 1 : undefined}
+          value={String(value)}
+          placeholder={field.placeholder || (isNumeric ? "Unlimited" : undefined)}
+          disabled={disabled}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        />
       )}
     </div>
   )

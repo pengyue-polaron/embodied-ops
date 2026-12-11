@@ -6,9 +6,9 @@ import asyncio
 import time
 from pathlib import Path
 
-from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from embodied_ops import CollectionTaskLibrary
 from embodied_ops.operator_panel import (
     PANEL_CATALOG_SCHEMA_VERSION,
     OperatorPanelApplication,
@@ -21,6 +21,7 @@ from embodied_ops.skills import SkillHttpServer, SkillRegistry, SkillSpec
 from embodied_ops.workspace import (
     CameraDescriptor,
     CameraReaderStreamAdapter,
+    CatalogTaskLibraryProvider,
     LocalWorkflowProvider,
     NoAuth,
     PasswordCookieAuth,
@@ -249,9 +250,34 @@ def test_workspace_password_auth_lifecycle(tmp_path: Path) -> None:
     asyncio.run(_run())
 
 
-def test_workspace_skill_proxy_and_viser_ws_proxy(tmp_path: Path) -> None:
+class _StubTwin:
+    def solve_ik(self, payload: dict) -> dict:
+        return {
+            "ok": True,
+            "converged": True,
+            "arm": str(payload.get("arm", "arm")),
+            "q_rad": [0.1, 0.2, 0.3],
+            "tcp": {"position": list(payload["position"]), "quat_wxyz": [1, 0, 0, 0]},
+            "pos_err_mm": 0.2,
+            "rot_err_deg": 0.1,
+            "link_poses": {"base_link": [0, 0, 0, 1, 0, 0, 0]},
+        }
+
+    def check_fk(self, payload: dict) -> dict:
+        return {
+            "ok": True,
+            "arms": {
+                k: {"tcp": {"position": [0.3, 0.0, 0.4], "quat_wxyz": [1, 0, 0, 0]}}
+                for k in payload.get("arms", {})
+            },
+            "link_poses": {"base_link": [0, 0, 0, 1, 0, 0, 0]},
+        }
+
+
+def test_workspace_skill_proxy_task_library_and_twin_routes(tmp_path: Path) -> None:
     assets = tmp_path / "assets_root"
     _make_static_assets(assets)
+    (tmp_path / "configs" / "tasks").mkdir(parents=True)
 
     reg = SkillRegistry(robot_id="demo")
     reg.register(
@@ -267,74 +293,71 @@ def test_workspace_skill_proxy_and_viser_ws_proxy(tmp_path: Path) -> None:
     )
     skill_srv.start()
 
-    # Mock Viser server (HTTP + WebSocket echo)
-    viser_app = web.Application()
-
-    async def _viser_index(_req: web.Request) -> web.Response:
-        return web.Response(text="<html>viser</html>", content_type="text/html")
-
-    async def _viser_ws(req: web.Request) -> web.StreamResponse:
-        if req.headers.get("Upgrade", "").lower() != "websocket":
-            return await _viser_index(req)
-        ws = web.WebSocketResponse(protocols=("viser-v1.1.1",))
-        await ws.prepare(req)
-        async for msg in ws:
-            await ws.send_str(f"echo:{msg.data}")
-        return ws
-
-    viser_app.router.add_get("/", _viser_ws)
+    library = CollectionTaskLibrary(tmp_path)
 
     async def _run() -> None:
-        async with TestServer(viser_app) as viser_srv:
-            cfg = WorkspaceConfig(
-                capabilities=WorkspaceCapabilities(
-                    robot_id="demo",
-                    title="Demo",
-                    features=("skills",),
-                    viewer_3d="viser",
-                ),
-                asset_root=assets,
-                skill_server_url=skill_srv.url,
-                viser_url=f"http://{viser_srv.host}:{viser_srv.port}",
-                viser_protocol="viser-v1.1.1",
+        cfg = WorkspaceConfig(
+            capabilities=WorkspaceCapabilities(
+                robot_id="demo",
+                title="Demo",
+                features=("collection", "skills", "twin_3d"),
+                viewer_3d="three_glb",
+            ),
+            asset_root=assets,
+            skill_server_url=skill_srv.url,
+        )
+        app = create_workspace_app(
+            cfg,
+            auth=NoAuth(),
+            task_library=CatalogTaskLibraryProvider(library),
+            twin=_StubTwin(),
+        )
+        async with TestClient(TestServer(app)) as client:
+            r = await client.get("/api/skills/health")
+            assert r.status == 200
+            assert (await r.json())["robot_id"] == "demo"
+
+            r = await client.get("/api/skills/catalog")
+            assert r.status == 200
+            assert (await r.json())["skills"][0]["name"] == "ping"
+
+            r = await client.post(
+                "/api/skills/invoke",
+                json={"skill": "ping", "arguments": {"msg": "hello"}},
             )
-            app = create_workspace_app(cfg, auth=NoAuth())
-            async with TestClient(TestServer(app)) as client:
-                origin = f"http://{client.host}:{client.port}"
+            assert r.status == 200
+            body = await r.json()
+            assert body["ok"] is True and body["echo"] == "hello"
 
-                r = await client.get("/api/skills/health")
-                assert r.status == 200
-                assert (await r.json())["robot_id"] == "demo"
+            r = await client.get("/api/skills/camera/agent.jpg")
+            assert r.status == 200
+            assert (await r.read()).startswith(b"\xff\xd8")
 
-                r = await client.get("/api/skills/catalog")
-                assert r.status == 200
-                assert (await r.json())["skills"][0]["name"] == "ping"
+            # Shared TaskLibrary routes
+            r = await client.get("/api/collection/tasks")
+            assert r.status == 200
+            assert (await r.json()) == {"tasks": []}
 
-                r = await client.post(
-                    "/api/skills/invoke",
-                    json={"skill": "ping", "arguments": {"msg": "hello"}},
-                )
-                assert r.status == 200
-                body = await r.json()
-                assert body["ok"] is True and body["echo"] == "hello"
+            r = await client.post("/api/collection/tasks", json={"task_name": "Pick up the apple"})
+            assert r.status == 200
+            created = await r.json()
+            assert len(created["tasks"]) == 1
+            assert created["tasks"][0]["prompt"] == "Pick up the apple"
+            assert created["task_id"] == created["tasks"][0]["id"]
 
-                r = await client.get("/api/skills/camera/agent.jpg")
-                assert r.status == 200
-                assert (await r.read()).startswith(b"\xff\xd8")
+            # Shared 3D Twin IK/FK routes
+            r = await client.post(
+                "/api/ik/solve",
+                json={"arm": "arm", "position": [0.3, 0.1, 0.4]},
+            )
+            assert r.status == 200
+            ik = await r.json()
+            assert ik["ok"] is True and ik["arm"] == "arm"
 
-                # Viser HTTP & WebSocket proxy
-                r = await client.get("/model/")
-                assert r.status == 200
-                assert "viser" in await r.text()
-
-                async with client.ws_connect(
-                    "/model/socket",
-                    protocols=("viser-v1.1.1",),
-                    headers={"Origin": origin},
-                ) as ws:
-                    await ws.send_str("frame1")
-                    reply = await ws.receive_str()
-                    assert reply == "echo:frame1"
+            r = await client.post("/api/fk/check", json={"arms": {"arm": [0.0, 0.1, 0.2]}})
+            assert r.status == 200
+            fk = await r.json()
+            assert fk["ok"] is True and "arm" in fk["arms"]
 
     try:
         asyncio.run(_run())

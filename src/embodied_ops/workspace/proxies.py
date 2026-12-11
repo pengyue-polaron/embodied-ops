@@ -1,16 +1,15 @@
-"""Reusable HTTP, MJPEG, and WebSocket reverse proxies for WorkspaceServer."""
+"""Reusable HTTP and MJPEG reverse proxies for WorkspaceServer."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from .auth import AuthPolicy, require_same_origin
 
 _CLIENT_HOLDER_KEY = web.AppKey("embodied_workspace_http_client", list)
-_DEFAULT_VISER_MAX_MSG_BYTES = 64 * 1024 * 1024
 
 
 def ensure_http_client(app: web.Application) -> None:
@@ -150,65 +149,6 @@ def mount_skill_proxy(
     app.router.add_post(f"{clean_prefix}/stop", _stop)
 
 
-def mount_viser_proxy(
-    app: web.Application,
-    upstream_url: str,
-    *,
-    protocol: str,
-    auth: AuthPolicy,
-    mount_prefix: str = "/model",
-    max_msg_bytes: int = _DEFAULT_VISER_MAX_MSG_BYTES,
-) -> None:
-    """Mount HTTP + WebSocket reverse proxy for a local Viser 3D server."""
-    ensure_http_client(app)
-    base = upstream_url.rstrip("/")
-    prefix = "/" + mount_prefix.strip("/")
-
-    async def _model_page(_request: web.Request) -> web.Response:
-        session = _get_session(app)
-        try:
-            async with session.get(f"{base}/", timeout=ClientTimeout(total=3.0)) as response:
-                response.raise_for_status()
-                return web.Response(body=await response.read(), content_type="text/html")
-        except (ClientError, TimeoutError, OSError) as exc:
-            raise web.HTTPBadGateway(text="Viser model unavailable") from exc
-
-    async def _model_socket(request: web.Request) -> web.WebSocketResponse:
-        require_same_origin(request, strict=True)
-        session = _get_session(app)
-        try:
-            source_ctx = session.ws_connect(
-                f"{base}/",
-                protocols=(protocol,),
-                max_msg_size=max_msg_bytes,
-            )
-            source = await source_ctx.__aenter__()
-        except (ClientError, TimeoutError, OSError) as exc:
-            raise web.HTTPBadGateway(text="Viser socket unavailable") from exc
-
-        try:
-            browser = web.WebSocketResponse(protocols=(protocol,), max_msg_size=max_msg_bytes)
-            await browser.prepare(request)
-            tasks = (
-                asyncio.create_task(_relay_ws(browser, source)),
-                asyncio.create_task(_relay_ws(source, browser)),
-                asyncio.create_task(_watch_auth(auth, request)),
-            )
-            try:
-                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                await browser.close()
-            return browser
-        finally:
-            await source_ctx.__aexit__(None, None, None)
-
-    app.router.add_get(f"{prefix}/", _model_page)
-    app.router.add_get(f"{prefix}/socket", _model_socket)
-
-
 def mount_mjpeg_proxy(
     app: web.Application,
     upstream_urls: Mapping[str, str],
@@ -265,22 +205,8 @@ def mount_mjpeg_proxy(
     app.router.add_get("/camera/{role}", _camera)
 
 
-async def _watch_auth(auth: AuthPolicy, request: web.Request) -> None:
-    while auth.authenticated(request):
-        await asyncio.sleep(1.0)
-
-
-async def _relay_ws(source: web.WebSocketResponse, target: web.WebSocketResponse) -> None:
-    async for message in source:
-        if message.type is WSMsgType.BINARY:
-            await target.send_bytes(message.data)
-        elif message.type is WSMsgType.TEXT:
-            await target.send_str(message.data)
-
-
 __all__ = [
     "ensure_http_client",
     "mount_mjpeg_proxy",
     "mount_skill_proxy",
-    "mount_viser_proxy",
 ]

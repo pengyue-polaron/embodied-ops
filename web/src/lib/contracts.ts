@@ -30,7 +30,7 @@ export type WorkflowStatus = Workflow & {
 export type CollectionStatus = (Workflow & { available: true }) | { available: false; error: string }
 
 export type CameraDescriptor = { id: string; label: string }
-export type Viewer3DKind = "none" | "three_glb" | "viser"
+export type Viewer3DKind = "none" | "three_glb"
 
 export type WorkspaceCapabilities = {
   robot_id: string
@@ -44,6 +44,10 @@ export type WorkspaceCapabilities = {
   model_asset_url?: string | null
   default_tab?: string
 }
+
+export type StatusTone = "ok" | "warning" | "error" | "neutral"
+export type StatusBadge = { text: string; tone?: StatusTone }
+export type StatusGroup = { label: string; badges: StatusBadge[] }
 
 export type CameraName = string
 export type CameraHealthEntry = {
@@ -70,35 +74,30 @@ export type Transform = {
 export type RosLog = { seconds: number; level: number; name: string; message: string }
 export type ArmPresence = Record<string, boolean | null>
 
-export type SideTelemetry = {
-  online: boolean
-  rate_hz: number
-  age_ms: number | null
-  packets: number
-  leader_deg: number[] | null
-  follower_deg: number[] | null
-  error_deg: number[] | null
-  arm_rms_deg: number | null
-}
-
 export type TwinArmState = {
+  label: string
+  joints: string[]
   q_rad: number[]
-  gripper_open_frac: number
+  limits_deg?: { min: number[]; max: number[] }
+  gripper_open_frac?: number | null
   tcp: { position: number[]; quat_wxyz: number[] }
+  move_skill?: string
+  move_arg_key?: string
+  include_side?: boolean
 }
 
 export type TwinState = {
   available: boolean
   pose_source: string
-  collision: boolean
-  reason: string
-  min_desk_clearance_mm: number | null
-  min_self_clearance_mm: number | null
-  ik_backend: string | null
-  left?: TwinArmState
-  right?: TwinArmState
-  limits_deg?: Record<"left" | "right", { min: number[]; max: number[] }>
+  collision?: boolean
+  reason?: string
+  min_desk_clearance_mm?: number | null
+  min_self_clearance_mm?: number | null
+  ik_backend?: string | null
+  arms?: Record<string, TwinArmState>
   link_poses?: Record<string, number[]>
+  camera_position?: [number, number, number]
+  camera_target?: [number, number, number]
   error?: string | null
 }
 
@@ -112,9 +111,9 @@ export type RuntimeAlert = {
 
 export type Telemetry = {
   backend?: string
+  status_groups?: StatusGroup[]
   cameras: Record<string, boolean | CameraHealthEntry>
   devices?: Record<string, boolean | null>
-  sides?: Record<string, SideTelemetry>
   workflow?: CollectionStatus | Workflow
   control_enabled?: boolean
   robot_live: boolean
@@ -152,7 +151,7 @@ export type Option = { value: string; label?: string; depends_value?: string }
 export type WorkflowField = {
   name: string
   label: string
-  type: "select" | "checkbox" | "text" | "combobox"
+  type: "select" | "checkbox" | "text" | "combobox" | "number"
   required?: boolean
   placeholder?: string
   options?: Option[]

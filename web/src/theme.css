@@ -453,20 +453,7 @@
   white-space: nowrap;
 }
 .login-heading { display: grid; gap: 4px; margin-bottom: 14px; }
-.catalog-collect-form {
-  display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr) auto;
-  align-items: end;
-  gap: 10px 14px;
-}
-.catalog-collect-form > .form-message { grid-column: 1 / -1; }
-.viser-viewport-frame {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: var(--surface);
-}
+.inference-schema-grid { display: grid; gap: 12px; }
 .tf-list {
   display: grid;
   gap: 6px;
@@ -579,5 +566,5 @@
 .joint-slider input[type="range"] { width: 100%; accent-color: var(--foreground); }
 
 @media (max-width: 980px) {
-  .skills-grid, .twin-grid, .catalog-collect-form { grid-template-columns: minmax(0, 1fr); }
+  .skills-grid, .twin-grid { grid-template-columns: minmax(0, 1fr); }
 }

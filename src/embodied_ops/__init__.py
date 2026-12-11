@@ -61,11 +61,13 @@ from .evaluation import (
     validate_identifier,
 )
 from .task_registry import (
+    CollectionTaskLibrary,
     TaskCatalog,
     TaskDistribution,
     TaskPrompt,
     create_task_catalog,
     load_task_catalog,
+    normalize_task_text,
     register_task_prompt,
 )
 from .presentation import (
@@ -85,6 +87,7 @@ __all__ = [
     "ArtifactValidation",
     "CollectionInteraction",
     "CollectionResetPolicy",
+    "CollectionTaskLibrary",
     "CheckResult",
     "EpisodeDecision",
     "EpisodeCaptureReport",
@@ -118,6 +121,7 @@ __all__ = [
     "load_task_catalog",
     "normalize_collection_start",
     "normalize_episode_decision",
+    "normalize_task_text",
     "read_json_object",
     "read_jsonl_objects",
     "register_task_prompt",

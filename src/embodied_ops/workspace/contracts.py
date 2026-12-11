@@ -12,9 +12,10 @@ from embodied_ops.operator_panel.application import (
     OperatorPanelApplication,
 )
 from embodied_ops.runtime.camera import CameraFrame, CameraReader
+from embodied_ops.task_registry import CollectionTaskLibrary
 
 JsonObject = dict[str, Any]
-Viewer3DKind = Literal["none", "three_glb", "viser"]
+Viewer3DKind = Literal["none", "three_glb"]
 
 
 class ServiceUnavailable(RuntimeError):
@@ -88,6 +89,40 @@ class CameraStreamProvider(Protocol):
     def latest_frame(self, role: str, now_s: float) -> CameraFrame | None: ...
 
 
+@runtime_checkable
+class TaskLibraryProvider(Protocol):
+    """Provides ``GET/POST /api/collection/tasks`` for the unified Task Picker."""
+
+    def list_tasks(self) -> JsonObject: ...
+    def register_task(self, payload: JsonObject) -> JsonObject: ...
+
+
+@runtime_checkable
+class TwinProvider(Protocol):
+    """Provides ``POST /api/ik/solve`` and ``POST /api/fk/check`` for the unified 3D View."""
+
+    def solve_ik(self, payload: JsonObject) -> JsonObject: ...
+    def check_fk(self, payload: JsonObject) -> JsonObject: ...
+
+
+class CatalogTaskLibraryProvider:
+    """Adapter exposing ``CollectionTaskLibrary`` on ``/api/collection/tasks``."""
+
+    def __init__(self, library: CollectionTaskLibrary, *, control_enabled: bool = True) -> None:
+        self.library = library
+        self.control_enabled = bool(control_enabled)
+
+    def list_tasks(self) -> JsonObject:
+        return {"tasks": self.library.list_tasks()}
+
+    def register_task(self, payload: JsonObject) -> JsonObject:
+        if not self.control_enabled:
+            raise PermissionError("Workflow controls are disabled")
+        if set(payload) != {"task_name"}:
+            raise ValueError("Enter a task name.")
+        return self.library.register_task(payload["task_name"])
+
+
 class LocalWorkflowProvider:
     """Adapter exposing an in-process ``OperatorPanelApplication`` as ``WorkflowProvider``."""
 
@@ -96,10 +131,12 @@ class LocalWorkflowProvider:
         app: OperatorPanelApplication,
         *,
         control_enabled: bool = True,
+        task_library: CollectionTaskLibrary | None = None,
         on_before_stop: Callable[[JsonObject], None] | None = None,
     ) -> None:
         self.app = app
         self.control_enabled = bool(control_enabled)
+        self._task_library = task_library
         self._on_before_stop = on_before_stop
 
     def catalog(self) -> JsonObject:
@@ -116,6 +153,20 @@ class LocalWorkflowProvider:
     def start(self, payload: JsonObject) -> JsonObject:
         if not self.control_enabled:
             raise PermissionError("Workflow controls are disabled")
+        if (
+            self._task_library is not None
+            and payload.get("workflow") == "collect"
+            and isinstance(payload.get("values"), dict)
+            and "task_id" in payload["values"]
+        ):
+            raw_values = dict(payload["values"])
+            task_id = raw_values.pop("task_id")
+            if not isinstance(task_id, str) or not task_id.strip():
+                raise ValueError("Select a registered task.")
+            resolved = self._task_library.resolve_task(task_id.strip())
+            raw_values["experiment"] = resolved["collection"]
+            raw_values["task"] = resolved["prompt"]
+            payload = {**payload, "values": raw_values}
         return self.app.start(payload)
 
     def send_input(self, payload: JsonObject) -> JsonObject:
@@ -193,10 +244,13 @@ __all__ = [
     "CameraReaderStreamAdapter",
     "CameraStreamProvider",
     "CapabilityUnavailable",
+    "CatalogTaskLibraryProvider",
     "JsonObject",
     "LocalWorkflowProvider",
     "ServiceUnavailable",
+    "TaskLibraryProvider",
     "TelemetryProvider",
+    "TwinProvider",
     "Viewer3DKind",
     "WorkflowProvider",
     "WorkspaceCapabilities",

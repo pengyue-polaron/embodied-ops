@@ -146,7 +146,7 @@ with lease as endpoint:
 
 ## Unified Web Workspace (`embodied-ops[web]`)
 
-A robot repository implements `PanelAdapter` (for supervised workflows) and attaches only the capabilities it supports (`WorkflowProvider`, `TelemetryProvider`, `CameraStreamProvider`, `SkillProxy`, `ViserProxy`, optional `PasswordCookieAuth`). The unified `aiohttp` shell and packaged React 19 UI drive tabs dynamically from `GET /api/capabilities`:
+A robot repository implements `PanelAdapter` (for supervised workflows) and attaches only the capabilities it supports (`WorkflowProvider`, `TelemetryProvider`, `CameraStreamProvider`, `TaskLibraryProvider`, `TwinProvider`, `SkillProxy`, optional `PasswordCookieAuth`). The unified `aiohttp` shell and packaged React 19 UI drive tabs dynamically from `GET /api/capabilities`:
 
 ```python
 from embodied_ops.operator_panel import OperatorPanelApplication

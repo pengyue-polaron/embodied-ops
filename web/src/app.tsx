@@ -9,7 +9,6 @@ import { useCatalog } from "@/lib/catalog"
 import type { Telemetry, WorkspaceCapabilities } from "@/lib/contracts"
 
 const Twin3D = lazy(() => import("@/components/twin-3d"))
-const Viser3D = lazy(() => import("@/components/viser-3d"))
 const Skills = lazy(() => import("@/components/skills"))
 const Signals = lazy(() => import("@/components/signals"))
 const Inference = lazy(() => import("@/components/inference"))
@@ -25,8 +24,7 @@ function resolveInitialTab(defaultTab?: string): string {
 
 export default function Workspace({ capabilities }: { capabilities: WorkspaceCapabilities }) {
   const features = new Set(capabilities.features ?? ["collection", "operations", "signals"])
-  const viewer3d = capabilities.viewer_3d ?? "none"
-  const has3DView = viewer3d !== "none"
+  const has3DView = capabilities.viewer_3d === "three_glb"
   const hasInference = features.has("inference")
   const hasSkills = features.has("skills")
   const hasOperations = features.has("operations")
@@ -87,16 +85,12 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
         <Suspense fallback={<WorkspaceLoading pane />}>
           {has3DView && visited.has("view3d") && (
             <TabsContent value="view3d" forceMount>
-              {viewer3d === "three_glb" ? (
-                <Twin3D
-                  capabilities={capabilities}
-                  telemetry={telemetry}
-                  active={tab === "view3d"}
-                  confirm={confirm}
-                />
-              ) : (
-                <Viser3D telemetry={telemetry} active={tab === "view3d"} />
-              )}
+              <Twin3D
+                capabilities={capabilities}
+                telemetry={telemetry}
+                active={tab === "view3d"}
+                confirm={confirm}
+              />
             </TabsContent>
           )}
           {hasInference && visited.has("inference") && (

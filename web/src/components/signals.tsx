@@ -85,7 +85,7 @@ const gripperColors = [0, 2, 1]
 
 export default function Signals({ telemetry, active }: { telemetry: Telemetry | null; active: boolean }) {
   const { joints, samples: rawSamples } = useSignals(active && telemetry !== null)
-  const bimanual = isBimanualWindow(rawSamples) || Boolean(telemetry?.sides)
+  const bimanual = isBimanualWindow(rawSamples) || Object.keys(telemetry?.twin?.arms ?? {}).length > 1
   const [side, setSide] = useState<"left" | "right">("right")
   const [joint, setJoint] = useState("all")
   const [jointSelection, setJointSelection] = useState([0])
