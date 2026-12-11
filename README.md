@@ -29,6 +29,22 @@ We follow five guiding principles across `embodied-ops` and every runtime built 
 
 For the full engineering checklist when building or auditing a robot runtime, read [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md).
 
+## Unified Web Workspace
+
+Every runtime built on `embodied-ops[web]` shares the same browser interface, automatically adapting its tabs, 3D model, and camera grid from `GET /api/capabilities`, and its joint signal groups from `GET /api/signals`. Below is the same packaged UI running across **Galaxea A1**, **OpenArm**, and **Unitree G1**.
+
+<p align="center">
+  <img src="docs/assets/workspace_collection.webp" alt="Unified Web Workspace collection view with live Galaxea A1 agent and wrist cameras" width="98%">
+</p>
+
+<p align="center">
+  <img src="docs/assets/workspace_3d_twin.webp" alt="Unified Web Workspace 3D digital twin and interactive IK planner on bimanual OpenArm" width="98%">
+</p>
+
+<p align="center">
+  <img src="docs/assets/workspace_signals.webp" alt="Unified Web Workspace named-group joint signals and diagnostics on Unitree G1" width="98%">
+</p>
+
 ## Supported Robot Runtimes
 
 | Runtime | Hardware | Real-Time Stack | Shared `embodied-ops` Surface |
