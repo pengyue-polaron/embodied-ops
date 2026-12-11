@@ -42,6 +42,7 @@ const iconByWorkflow: Record<string, LucideIcon> = {
   reset: RotateCcw,
   teleop: Gamepad2,
   collect: Play,
+  "skill-server": Cpu,
   "control-real": Cpu,
   "dataset-doctor": Database,
   "export-v21": Download,
@@ -154,7 +155,9 @@ export function Operations({
                 form={form}
                 disabled={unavailable}
                 onSubmit={(values) => {
-                  const moves = motionWorkflows.has(form.id)
+                  const moves =
+                    motionWorkflows.has(form.id) ||
+                    (form.id === "skill-server" && values.backend === "real")
                   run(
                     {
                       path: "/api/start",

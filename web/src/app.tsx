@@ -265,18 +265,28 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
   const wf = normalizeWorkflow(telemetry?.workflow)
   const activeRun = wf?.available && wf.active ? wf : null
   const { value: exportOverview } = usePoll<ExportOverview>("/api/collection/exports", 3000, hasExports && !activeRun)
-  const registry = useCatalog(hasOperations || features.has("collection") || hasInference)
+  const registry = useCatalog(
+    hasOperations || features.has("collection") || hasInference || hasSkills || has3DView,
+  )
   const { confirm, dialog } = useConfirm()
   const { theme, toggleTheme } = useTheme()
   const stopCmd = useCommand()
   const cameraCmd = useCommand()
+  const skillServerCmd = useCommand()
   const [cameraSubmitted, setCameraSubmitted] = useState("")
+  const [skillServerSubmitted, setSkillServerSubmitted] = useState("")
   const initialTab = resolveInitialTab(capabilities.default_tab)
   const [tab, setTab] = useState(initialTab)
   const [visited, setVisited] = useState(new Set([initialTab]))
 
   const controlEnabled = telemetry?.control_enabled ?? capabilities.control_enabled ?? true
   const startCameraAction = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
+  const skillServerWorkflow = registry.catalog?.workflows.find(({ id }) => id === "skill-server")
+  const skillServerBackendField = skillServerWorkflow?.fields.find(({ name }) => name === "backend")
+  const skillServerBackends = (skillServerBackendField?.options ?? []).map((opt) => ({
+    value: opt.value,
+    label: opt.label ?? opt.value,
+  }))
   const wfAvail = wf?.available ? wf : null
   const runKey = wfAvail ? `${wfAvail.run_id}:${wfAvail.revision}` : ""
   const canStartCameras =
@@ -286,6 +296,13 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
     !wfAvail.active &&
     !cameraCmd.pending &&
     runKey !== cameraSubmitted
+  const canStartSkillServer =
+    controlEnabled === true &&
+    !!skillServerWorkflow &&
+    !!wfAvail &&
+    !wfAvail.active &&
+    !skillServerCmd.pending &&
+    runKey !== skillServerSubmitted
 
   function triggerStartCameras() {
     if (!canStartCameras || !startCameraAction) return
@@ -306,6 +323,33 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
     })
   }
 
+  function triggerStartSkillServer(backend?: string) {
+    if (!canStartSkillServer || !skillServerWorkflow) return
+    const chosen =
+      backend ??
+      (typeof skillServerBackendField?.default === "string" ? skillServerBackendField.default : undefined) ??
+      skillServerBackends[0]?.value
+    void skillServerCmd.run(async () => {
+      if (
+        chosen === "real" &&
+        !(await confirm({
+          title: "Start real Skill Server",
+          description:
+            "This connects to real robot hardware and enables motion skills. Confirm the workspace is clear?",
+          action: "Start real",
+        }))
+      )
+        return
+      await json("/api/start", {
+        values: {
+          workflow: skillServerWorkflow.id,
+          values: chosen ? { backend: chosen } : {},
+        },
+      })
+      setSkillServerSubmitted(runKey)
+    })
+  }
+
   function navigate(next: string) {
     setTab(next)
     setVisited((current) => (current.has(next) ? current : new Set([...current, next])))
@@ -315,6 +359,7 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
     if (!activeRun) return
     if (activeRun.workflow === "collect") navigate("collection")
     else if (activeRun.workflow === "inference" && hasInference) navigate("inference")
+    else if (activeRun.workflow === "skill-server" && hasSkills) navigate("skills")
     else if (hasOperations) navigate("operations")
   }
 
@@ -423,6 +468,9 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
                 openOperations={() => navigate("operations")}
                 onStartCameras={canStartCameras ? triggerStartCameras : undefined}
                 cameraMessage={cameraCmd.message}
+                skillServerBackends={skillServerBackends}
+                onStartSkillServer={canStartSkillServer ? triggerStartSkillServer : undefined}
+                skillServerMessage={skillServerCmd.message}
               />
             </TabsContent>
           )}
@@ -449,6 +497,9 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
                 openOperations={() => navigate("operations")}
                 onStartCameras={canStartCameras ? triggerStartCameras : undefined}
                 cameraMessage={cameraCmd.message}
+                skillServerBackends={skillServerBackends}
+                onStartSkillServer={canStartSkillServer ? triggerStartSkillServer : undefined}
+                skillServerMessage={skillServerCmd.message}
               />
             </TabsContent>
           )}

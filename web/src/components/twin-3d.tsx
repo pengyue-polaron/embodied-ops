@@ -51,6 +51,9 @@ export default function Twin3D({
   openOperations,
   onStartCameras,
   cameraMessage,
+  skillServerBackends,
+  onStartSkillServer,
+  skillServerMessage,
 }: {
   capabilities: WorkspaceCapabilities
   telemetry: Telemetry | null
@@ -59,6 +62,9 @@ export default function Twin3D({
   openOperations?: () => void
   onStartCameras?: () => void
   cameraMessage?: { text: string; error?: boolean }
+  skillServerBackends?: { value: string; label: string }[]
+  onStartSkillServer?: (backend?: string) => void
+  skillServerMessage?: { text: string; error?: boolean }
 }) {
   const { theme } = useTheme()
   const twin: TwinState | undefined = telemetry?.twin
@@ -573,14 +579,36 @@ export default function Twin3D({
               </Button>
             </div>
             {!skillOnline && (
-              <div className="inline-hint">
-                <span>Skill Server offline (preview only)</span>
-                {openOperations && (
-                  <Button variant="ghost" size="sm" onClick={openOperations}>
-                    Operations <ArrowRight size={12} />
-                  </Button>
-                )}
-              </div>
+              <>
+                <div className="inline-hint">
+                  <span>Skill Server offline (preview only)</span>
+                  <div className="row">
+                    {onStartSkillServer &&
+                      (skillServerBackends && skillServerBackends.length > 0 ? (
+                        skillServerBackends.map((opt) => (
+                          <Button
+                            key={opt.value}
+                            variant={opt.value === "real" ? "outline" : "secondary"}
+                            size="sm"
+                            onClick={() => onStartSkillServer(opt.value)}
+                          >
+                            <Play size={12} />{opt.value === "real" ? "Real" : "Sim"}
+                          </Button>
+                        ))
+                      ) : (
+                        <Button variant="secondary" size="sm" onClick={() => onStartSkillServer()}>
+                          <Play size={12} />Start
+                        </Button>
+                      ))}
+                    {openOperations && (
+                      <Button variant="ghost" size="sm" onClick={openOperations}>
+                        Operations <ArrowRight size={12} />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <FormMessage message={skillServerMessage} />
+              </>
             )}
             {ikInfo ? (
               <p className={ikInfo.ok && ikInfo.clearance?.collision !== true ? "muted" : "danger"} style={{ fontSize: "12px" }}>

@@ -130,6 +130,9 @@ export default function Skills({
   openOperations,
   onStartCameras,
   cameraMessage,
+  skillServerBackends,
+  onStartSkillServer,
+  skillServerMessage,
 }: {
   capabilities: WorkspaceCapabilities
   telemetry: Telemetry | null
@@ -138,6 +141,9 @@ export default function Skills({
   openOperations?: () => void
   onStartCameras?: () => void
   cameraMessage?: { text: string; error?: boolean }
+  skillServerBackends?: { value: string; label: string }[]
+  onStartSkillServer?: (backend?: string) => void
+  skillServerMessage?: { text: string; error?: boolean }
 }) {
   const { value: health, error: healthErr } = usePoll<SkillHealth>("/api/skills/health", 1000, active)
   const online = health?.ok === true
@@ -347,15 +353,35 @@ export default function Skills({
       {!online && (
         <div className="inline-hint">
           <span>
-            Skill Server is offline on <code>/api/skills</code>. Start <code>just skill-server</code> or launch control in Operations.
+            Skill Server is offline on <code>/api/skills</code>.
           </span>
-          {openOperations && (
-            <Button variant="secondary" size="sm" onClick={openOperations}>
-              Operations <ArrowRight size={13} />
-            </Button>
-          )}
+          <div className="row">
+            {onStartSkillServer &&
+              (skillServerBackends && skillServerBackends.length > 0 ? (
+                skillServerBackends.map((opt) => (
+                  <Button
+                    key={opt.value}
+                    variant={opt.value === "real" ? "outline" : "secondary"}
+                    size="sm"
+                    onClick={() => onStartSkillServer(opt.value)}
+                  >
+                    <Play size={12} />Start {opt.label}
+                  </Button>
+                ))
+              ) : (
+                <Button variant="secondary" size="sm" onClick={() => onStartSkillServer()}>
+                  <Play size={12} />Start Skill Server
+                </Button>
+              ))}
+            {openOperations && (
+              <Button variant="ghost" size="sm" onClick={openOperations}>
+                Operations <ArrowRight size={13} />
+              </Button>
+            )}
+          </div>
         </div>
       )}
+      {!online && <FormMessage message={skillServerMessage} />}
 
       {online && (
         <div className="skills-grid">

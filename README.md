@@ -30,8 +30,8 @@ python -m pip install "embodied-ops[lerobot-dataset]"
 # Source-neutral Cartesian teleoperation over ZeroMQ
 python -m pip install "embodied-ops[teleop-zmq]"
 
-# Canonical ZMQ-to-Foxglove observation and acknowledged controls
-python -m pip install "embodied-ops[teleop-foxglove]"
+# Unified aiohttp Web Workspace + React 19 UI
+python -m pip install "embodied-ops[web]"
 ```
 
 ## Scope
@@ -45,8 +45,7 @@ python -m pip install "embodied-ops[teleop-foxglove]"
 | Collection | `embodied_ops.collection` | Standard session/capture wording, Enter-to-Start/Save/Discard/Quit actions, reset-point policy, streaming leading-stillness trimming, portable experiment IDs, freshness and pair-skew checks |
 | Tasks & Evaluation | `embodied_ops.task_registry`, `evaluation` | Strict create-only JSON prompt catalogs, number/id/exact-prompt selection, deterministic `EvaluationPlan` slots, and portable progress summaries |
 | Artifacts | `embodied_ops.artifacts`, `artifact_store` | Atomic directory/file publication, exact manifests, verified Hugging Face retrieval, contract digests, and pinned code environments |
-| Operator Panel | `embodied_ops.operator_panel` | Versioned catalog/form/event/workflow-status schemas, packaged shadcn/ui Web presentation, minimal `PanelAdapter`, normalized camera health, exclusive owned-process supervision, run-scoped terminal/button input gates |
-| Foxglove presentation | `embodied_ops.foxglove` | Robot-neutral Collection Console extension, versioned per-layout topic/service state, and fail-closed organization-layout upserts |
+| Operator Panel & Workspace | `embodied_ops.operator_panel`, `embodied_ops.workspace` | Versioned catalog/form/event/workflow-status schemas, unified `aiohttp` Web Workspace + packaged React 19 / Three.js UI, `IdleExportWorker` / `export_queue`, minimal `PanelAdapter`, normalized camera health, exclusive owned-process supervision, run-scoped terminal/button input gates |
 | Teleoperation | `embodied_ops.teleop` | Source-neutral target/status/feedback/command/episode schemas, lossy latest-state ZMQ PUB/SUB, idempotent commands, shared `CartesianClutchMapper` & `CartesianTargetGuard`, atomic manifests |
 | Dataset interoperability | `embodied_ops.datasets.lerobot` | LeRobot v3 payload-graph validation and format-only v3-to-v2.1 conversion; robot runtimes own schemas, task policy, and provenance |
 
