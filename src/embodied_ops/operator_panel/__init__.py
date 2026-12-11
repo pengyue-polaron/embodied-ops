@@ -40,6 +40,10 @@ from .protocol import (
     strip_protocol_events,
 )
 from .process import WORKFLOW_STATUS_SCHEMA_VERSION
+from .workflow_status import (
+    TELEMETRY_WORKFLOW_STATUS_SCHEMA_VERSION,
+    sanitize_workflow_status,
+)
 from .application import CapabilityUnavailable, OperatorPanelApplication
 
 __all__ = [
@@ -57,6 +61,7 @@ __all__ = [
     "ProgressEvent",
     "RegistrationProvider",
     "RepositoryDocumentStore",
+    "TELEMETRY_WORKFLOW_STATUS_SCHEMA_VERSION",
     "WorkflowLaunch",
     "WORKFLOW_STATUS_SCHEMA_VERSION",
     "announce_input",
@@ -68,6 +73,7 @@ __all__ = [
     "option",
     "order_workflow_forms",
     "parse_event",
+    "sanitize_workflow_status",
     "select_field",
     "standard_camera_controls",
     "standard_core_workflows",
