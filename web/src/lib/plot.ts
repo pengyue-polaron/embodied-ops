@@ -15,12 +15,20 @@ export function paint(canvas: HTMLCanvasElement, samples: SignalSample[], series
   canvas.width = Math.round(width * ratio)
   canvas.height = Math.round(height * ratio)
   const context = canvas.getContext("2d")
-  const values = series.flatMap((trace) => trace.values.filter((value): value is number => Number.isFinite(value)))
-  if (!context || !samples.length || !values.length) return
+  if (!context || !samples.length) return
+  let low = Infinity
+  let high = -Infinity
+  for (const trace of series) {
+    for (const value of trace.values) {
+      if (value !== undefined && Number.isFinite(value)) {
+        if (value < low) low = value
+        if (value > high) high = value
+      }
+    }
+  }
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return
   const style = getComputedStyle(canvas)
   context.scale(ratio, ratio)
-  const low = Math.min(...values)
-  const high = Math.max(...values)
   const margin = Math.max((high - low) * 0.1, 0.01)
   const min = low - margin
   const max = high + margin

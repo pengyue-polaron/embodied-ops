@@ -3,26 +3,47 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { json } from "@/lib/api"
-import type { BimanualSignalSample, SignalSample, SignalWindow, Telemetry } from "@/lib/contracts"
+import type {
+  BimanualSignalSample,
+  GroupedSignalSample,
+  SignalSample,
+  SignalWindow,
+  Telemetry,
+} from "@/lib/contracts"
 import { paint, signalColor, type Series } from "@/lib/plot"
 import { useTheme } from "@/lib/theme"
 
 const emptyWindow: SignalWindow = { joints: [], latest: 0, oldest: 0, samples: [] }
 
-function sampleSeq(sample: SignalSample | BimanualSignalSample): number {
+type AnySignalSample = SignalSample | BimanualSignalSample | GroupedSignalSample
+
+function sampleSeq(sample: AnySignalSample): number {
   return Array.isArray(sample) ? sample[0] : sample.seq
 }
 
-function isBimanualWindow(samples: (SignalSample | BimanualSignalSample)[]): boolean {
-  return samples.length > 0 && !Array.isArray(samples[0])
+function isGroupedSample(sample: AnySignalSample): sample is GroupedSignalSample {
+  return !Array.isArray(sample) && "values" in sample
+}
+
+function isBimanualWindow(samples: AnySignalSample[]): boolean {
+  return samples.length > 0 && !Array.isArray(samples[0]) && !isGroupedSample(samples[0])
 }
 
 function toTupleSamples(
-  samples: (SignalSample | BimanualSignalSample)[],
+  samples: AnySignalSample[],
   side: "left" | "right",
+  groupId?: string,
 ): SignalSample[] {
   if (samples.length === 0) return []
   if (Array.isArray(samples[0])) return samples as SignalSample[]
+  if (groupId && isGroupedSample(samples[0])) {
+    return (samples as GroupedSignalSample[]).map((row) => [
+      row.seq,
+      row.t,
+      row.values[groupId] ?? [],
+      [],
+    ])
+  }
   return (samples as BimanualSignalSample[]).map((row) => {
     const leader = side === "left" ? row.left_leader : row.right_leader
     const follower = side === "left" ? row.left_follower : row.right_follower
@@ -85,29 +106,44 @@ const jointDashes = [[], [6, 4], [2, 4]]
 const gripperColors = [0, 2, 1]
 
 export default function Signals({ telemetry, active }: { telemetry: Telemetry | null; active: boolean }) {
-  const { joints, samples: rawSamples } = useSignals(active && telemetry !== null)
-  const bimanual = isBimanualWindow(rawSamples) || Object.keys(telemetry?.twin?.arms ?? {}).length > 1
+  const { joints: windowJoints, groups, samples: rawSamples } = useSignals(active && telemetry !== null)
+  const groupIds = useMemo(() => Object.keys(groups ?? {}), [groups])
+  const isGrouped = groupIds.length > 0
+  const bimanual = !isGrouped && (isBimanualWindow(rawSamples) || Object.keys(telemetry?.twin?.arms ?? {}).length > 1)
+  const [groupId, setGroupId] = useState("")
   const [side, setSide] = useState<"left" | "right">("right")
   const [joint, setJoint] = useState("all")
   const [jointSelection, setJointSelection] = useState([0])
   const [gripperSelection, setGripperSelection] = useState([0, 1])
 
-  const samples = useMemo(() => toTupleSamples(rawSamples, side), [rawSamples, side])
-  const jointLabels = bimanual ? bimanualJointLabels : a1JointLabels
+  const activeGroupId = isGrouped ? (groups && groupId in groups ? groupId : groupIds[0]) : undefined
+  const activeGroup = activeGroupId ? groups?.[activeGroupId] : undefined
+  const joints = activeGroup ? activeGroup.joints : windowJoints
+  const samples = useMemo(
+    () => toTupleSamples(rawSamples, side, activeGroupId),
+    [rawSamples, side, activeGroupId],
+  )
+  const jointLabels = activeGroup ? activeGroup.sources : (bimanual ? bimanualJointLabels : a1JointLabels)
   const gripperLabels = bimanual ? bimanualGripperLabels : a1GripperLabels
-  const unitJoint = bimanual ? "deg" : "rad"
+  const unitJoint = activeGroup ? activeGroup.unit : (bimanual ? "deg" : "rad")
   const unitGripper = bimanual ? "deg" : "mm"
 
   const selectedJoint = joints.includes(joint) ? joint : "all"
   const indices =
     selectedJoint === "all" ? joints.map((_, index) => index) : [joints.indexOf(selectedJoint)]
   const activeJointSel = jointSelection.filter((s) => s < jointLabels.length)
+  const effectiveJointSel =
+    jointLabels.length <= 1
+      ? [0]
+      : activeJointSel.length > 0 || jointSelection.length === 0
+        ? activeJointSel
+        : [0]
   const activeGripperSel = gripperSelection.filter((s) => s < gripperLabels.length)
 
-  const jointSeries = activeJointSel.flatMap((source) =>
+  const jointSeries = effectiveJointSel.flatMap((source) =>
     indices.map((index) => ({
       color: signalColor(index),
-      dash: jointDashes[source],
+      dash: jointDashes[source % jointDashes.length],
       values: samples.map((row) => row[2][source]?.[index]),
     })),
   )
@@ -123,9 +159,26 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
         <section className="workspace-section panel-card" aria-label="Joint position">
           <header className="section-heading">
             <h2>
-              Joint position <span className="unit">{unitJoint}</span>
+              {activeGroup ? activeGroup.label : "Joint position"} <span className="unit">{unitJoint}</span>
             </h2>
             <div className="row">
+              {isGrouped && groups && activeGroupId && (
+                <NativeSelect
+                  size="sm"
+                  aria-label="Joint group"
+                  value={activeGroupId}
+                  onChange={(event) => {
+                    setGroupId(event.currentTarget.value)
+                    setJoint("all")
+                  }}
+                >
+                  {groupIds.map((gid) => (
+                    <NativeSelectOption key={gid} value={gid}>
+                      {groups[gid].label}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
               {bimanual && (
                 <NativeSelect
                   size="sm"
@@ -153,11 +206,13 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
             </div>
           </header>
           <div className="section-body">
-            <SeriesControls
-              labels={jointLabels}
-              selection={activeJointSel}
-              onChange={setJointSelection}
-            />
+            {jointLabels.length > 1 && (
+              <SeriesControls
+                labels={jointLabels}
+                selection={effectiveJointSel}
+                onChange={setJointSelection}
+              />
+            )}
             <div className="joint-legend" aria-label="Joint colors">
               {joints.map((name, index) => (
                 <StatusTrace key={name} color={signalColor(index)} name={name} />
@@ -171,26 +226,28 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
             />
           </div>
         </section>
-        <section className="workspace-section panel-card" aria-label="Gripper stroke">
-          <header className="section-heading">
-            <h2>
-              Gripper <span className="unit">{unitGripper}</span>
-            </h2>
-          </header>
-          <div className="section-body">
-            <SeriesControls
-              labels={gripperLabels}
-              selection={activeGripperSel}
-              onChange={setGripperSelection}
-            />
-            <Plot
-              label="Gripper over time"
-              empty="Waiting for gripper feedback"
-              samples={samples}
-              series={gripperSeries}
-            />
-          </div>
-        </section>
+        {!isGrouped && (
+          <section className="workspace-section panel-card" aria-label="Gripper stroke">
+            <header className="section-heading">
+              <h2>
+                Gripper <span className="unit">{unitGripper}</span>
+              </h2>
+            </header>
+            <div className="section-body">
+              <SeriesControls
+                labels={gripperLabels}
+                selection={activeGripperSel}
+                onChange={setGripperSelection}
+              />
+              <Plot
+                label="Gripper over time"
+                empty="Waiting for gripper feedback"
+                samples={samples}
+                series={gripperSeries}
+              />
+            </div>
+          </section>
+        )}
         {telemetry?.leader_positions !== undefined && (
           <section className="workspace-section panel-card" aria-label="Leader positions">
             <header className="section-heading">
@@ -321,7 +378,7 @@ function Logs({ telemetry }: { telemetry: Telemetry | null }) {
         </pre>
       </section>
       {hasRosLogs && (
-        <section className="workspace-section panel-card" aria-label="ROS logs">
+        <section className="workspace-section panel-card" aria-label="Runtime logs">
           <header className="section-heading">
             <h2>Runtime logs</h2>
             <NativeSelect

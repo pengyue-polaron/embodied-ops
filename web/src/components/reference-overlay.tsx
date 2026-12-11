@@ -5,14 +5,16 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { errorMessage, json } from "@/lib/api"
 
-export type CameraImage = { src: string; width: number; height: number }
-type Dataset = { id: string; episodes: number }
+export type CameraImage = { src: string; width: number; height: number; camera_id?: string }
+type Dataset = { id: string; label?: string; episodes: number }
 type Episode = { index: number; frames: number; task: string }
 const endpoint = "/api/reference-frame"
-const titles: Record<string, string> = {
-  "galaxea-a1-kitchen-object-placement": "Kitchen Object Placement",
-  "galaxea-a1-pot-lid-placement": "Pot Lid Placement",
-  "galaxea-a1-microwave-object-placement": "Microwave Object Placement",
+
+function formatDatasetLabel(dataset: Dataset): string {
+  if (dataset.label) return dataset.label
+  return dataset.id
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
 }
 
 function useReference<T>(path: string | null) {
@@ -65,9 +67,9 @@ export function ReferenceOverlay({ active, children }: {
               setFrame(0)
             }}>
             <NativeSelectOption value="">Select a dataset</NativeSelectOption>
-            {list?.value?.datasets.map(({ id, episodes }) => (
-              <NativeSelectOption key={id} value={id}>
-                {titles[id] ?? id} · {episodes}
+            {list?.value?.datasets.map((item) => (
+              <NativeSelectOption key={item.id} value={item.id}>
+                {formatDatasetLabel(item)} · {item.episodes}
               </NativeSelectOption>
             ))}
           </NativeSelect>

@@ -173,12 +173,7 @@ class LocalWorkflowProvider:
         if not self.control_enabled:
             raise PermissionError("Workflow controls are disabled")
         if "run_id" not in payload or "input_revision" not in payload:
-            snap = self.app.workflow.snapshot()
-            payload = {
-                "action": str(payload.get("action", "")),
-                "run_id": str(payload.get("run_id") or snap.get("run_id", "")),
-                "input_revision": int(payload.get("input_revision", snap.get("input_revision", 0))),
-            }
+            raise ValueError("workflow input requires run_id and input_revision")
         return self.app.input(payload)
 
     def stop(self, payload: JsonObject) -> JsonObject:

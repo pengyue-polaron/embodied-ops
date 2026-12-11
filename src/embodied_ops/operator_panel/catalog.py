@@ -23,10 +23,38 @@ _TOP_LEVEL_KEYS = {
 _CORE_WORKFLOW_ORDER = (
     "hardware",
     "collect",
+    "ready",
+    "park",
     "reset",
     "dataset-doctor",
     "export-v21",
 )
+_POSTURE_WORKFLOW_COPY = {
+    "ready": {
+        "label": "Ready",
+        "eyebrow": "POSTURE",
+        "title": "Move to ready pose",
+        "description": "Move the robot smoothly into its active working posture.",
+        "submit_label": "Move to ready",
+        "tone": "danger",
+    },
+    "park": {
+        "label": "Park",
+        "eyebrow": "POSTURE",
+        "title": "Park robot",
+        "description": "Move the robot smoothly into its resting posture for safe power-down or idle holding.",
+        "submit_label": "Park robot",
+        "tone": "danger",
+    },
+    "reset": {
+        "label": "Reset",
+        "eyebrow": "POSTURE",
+        "title": "Reset robot",
+        "description": "Move the robot to its tracked collection start state.",
+        "submit_label": "Run reset",
+        "tone": "danger",
+    },
+}
 _CORE_WORKFLOW_COPY = {
     "hardware": {
         "label": "Hardware",
@@ -95,31 +123,71 @@ def standard_camera_controls(*, stop_confirm: str) -> list[dict[str, Any]]:
     ]
 
 
+def posture_workflow_form(
+    posture: str,
+    *,
+    fields: list[dict[str, Any]],
+    confirm: str,
+    label: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
+    submit_label: str | None = None,
+    tone: str = "danger",
+) -> dict[str, Any]:
+    """Build a standard Ready, Park, or Reset posture workflow form."""
+
+    if posture not in _POSTURE_WORKFLOW_COPY:
+        raise ValueError(f"unsupported posture workflow: {posture!r}")
+    base = dict(_POSTURE_WORKFLOW_COPY[posture])
+    if label is not None:
+        base["label"] = _text(label, "posture label")
+    if title is not None:
+        base["title"] = _text(title, "posture title")
+    if description is not None:
+        base["description"] = _text(description, "posture description")
+    if submit_label is not None:
+        base["submit_label"] = _text(submit_label, "posture submit label")
+    base["tone"] = tone
+    return {
+        "id": posture,
+        **base,
+        "confirm": _text(confirm, f"{posture} confirmation"),
+        "fields": deepcopy(fields),
+    }
+
+
 def standard_core_workflows(
     *,
     hardware_fields: list[dict[str, Any]],
     collect_fields: list[dict[str, Any]],
-    reset_fields: list[dict[str, Any]],
     dataset_fields: list[dict[str, Any]],
-    reset_confirm: str,
+    reset_fields: list[dict[str, Any]] | None = None,
+    reset_confirm: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build the ordered workflow surface shared by all collection robots."""
 
-    fields = {
+    fields: dict[str, list[dict[str, Any]]] = {
         "hardware": hardware_fields,
         "collect": collect_fields,
-        "reset": reset_fields,
         "dataset-doctor": dataset_fields,
         "export-v21": dataset_fields,
     }
+    if reset_fields is not None:
+        if reset_confirm is None:
+            raise ValueError("reset_confirm is required when reset_fields is provided")
+        fields["reset"] = reset_fields
+
     workflows = []
     for workflow_id in _CORE_WORKFLOW_ORDER:
+        if workflow_id not in fields:
+            continue
         workflow = {
             "id": workflow_id,
             **_CORE_WORKFLOW_COPY[workflow_id],
             "fields": deepcopy(fields[workflow_id]),
         }
         if workflow_id == "reset":
+            assert reset_confirm is not None
             workflow["confirm"] = _text(reset_confirm, "reset confirmation")
         workflows.append(workflow)
     return workflows

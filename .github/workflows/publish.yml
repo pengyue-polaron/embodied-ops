@@ -15,6 +15,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+      - name: Build unified Web Workspace frontend
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
       - run: python -m pip install --upgrade build twine
       - name: Verify release tag
         env:

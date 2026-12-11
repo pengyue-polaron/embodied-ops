@@ -11,7 +11,7 @@ from .execution import (
     SkillExecutionGate,
 )
 from .http import DEFAULT_MAX_BODY_BYTES, RouteBinding, SkillHttpServer, run_skill_http_server
-from .mcp import MCP_PROTOCOL_VERSION, SkillMcpBridge
+from .mcp import MCP_PROTOCOL_VERSION, SkillMcpBridge, run_skill_mcp_stdio
 from .registry import (
     SkillAccess,
     SkillContext,
@@ -41,5 +41,6 @@ __all__ = [
     "SkillResult",
     "SkillSpec",
     "run_skill_http_server",
+    "run_skill_mcp_stdio",
     "validate_finite_json",
 ]

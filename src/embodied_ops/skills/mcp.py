@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import socket
 import sys
@@ -64,6 +65,7 @@ class SkillMcpBridge:
         self._pending_sem = threading.BoundedSemaphore(max_pending_requests)
         self._in_flight_lock = threading.Lock()
         self._in_flight: set[Future[None]] = set()
+        self._active_calls: dict[Any, str] = {}
         self._cached_access: dict[str, str] = {}
         self._server_stop_gen: int | None = None
         self._local_stop_epoch: int = 0
@@ -169,6 +171,17 @@ class SkillMcpBridge:
             return self._cached_access[tool_name] == "control"
         return tool_name in ("stop", "robot_stop")
 
+    def _is_read_tool(self, tool_name: str) -> bool:
+        if self.registry is not None:
+            try:
+                return self.registry.spec(tool_name).access == "read"
+            except KeyError:
+                return False
+        return self._cached_access.get(tool_name) == "read"
+
+    def _is_hashable_id(self, value: Any) -> bool:
+        return isinstance(value, (str, int)) and not isinstance(value, bool)
+
     def _current_stop_gen(self) -> int | None:
         if self.registry is not None:
             return self.registry.gate.stop_generation
@@ -271,7 +284,14 @@ class SkillMcpBridge:
             return None
 
         if method == "notifications/cancelled":
-            # Honor MCP cancellation notifications on active motion.
+            cancel_id = params.get("requestId") if isinstance(params, dict) else None
+            if not self._is_hashable_id(cancel_id):
+                return None
+            with self._in_flight_lock:
+                tool_name = self._active_calls.get(cancel_id)
+            if tool_name is None or self._is_read_tool(tool_name):
+                return None
+            # Honor MCP cancellation notifications only for an active non-read call.
             if self.registry is not None:
                 self.registry.request_stop("mcp_cancelled")
             else:
@@ -389,20 +409,42 @@ class SkillMcpBridge:
                     continue
 
                 method = req.get("method")
+                req_id = req.get("id")
+                if req_id is not None and not self._is_hashable_id(req_id):
+                    self._write_message(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {"code": -32600, "message": "Request id must be string or integer"},
+                        }
+                    )
+                    continue
                 params = req.get("params") if isinstance(req.get("params"), dict) else {}
                 tool_name = str(params.get("name", "")) if method == "tools/call" else ""
-                is_stop = (method == "tools/call" and self._is_control_tool(tool_name)) or (
-                    method == "notifications/cancelled"
-                )
+                is_cancel = method == "notifications/cancelled"
+                if is_cancel:
+                    cancel_id = params.get("requestId")
+                    if not self._is_hashable_id(cancel_id):
+                        continue
+                    with self._in_flight_lock:
+                        cancelled_tool = self._active_calls.get(cancel_id)
+                    if cancelled_tool is None or self._is_read_tool(cancelled_tool):
+                        continue
+                is_control_call = method == "tools/call" and self._is_control_tool(tool_name)
+                is_stop = is_control_call or is_cancel
                 is_meta = method in (
                     "initialize",
                     "ping",
                     "tools/list",
                     "notifications/initialized",
                 )
+                track_call_id = (
+                    req_id if method == "tools/call" and not is_stop and req_id is not None else None
+                )
 
                 if is_stop:
-                    self._bump_local_epoch()
+                    if is_control_call:
+                        self._bump_local_epoch()
                     executor = self._stop_pool
                     use_sem = False
                 elif is_meta:
@@ -436,6 +478,10 @@ class SkillMcpBridge:
                     executor = self._pool
                     use_sem = True
 
+                if track_call_id is not None:
+                    with self._in_flight_lock:
+                        self._active_calls[track_call_id] = tool_name
+
                 ingress_stop_gen = self._current_stop_gen()
                 ingress_local_epoch = self._current_local_epoch()
 
@@ -444,6 +490,7 @@ class SkillMcpBridge:
                     release_sem: bool = use_sem,
                     stop_gen: int | None = ingress_stop_gen,
                     local_epoch: int = ingress_local_epoch,
+                    tracked_id: Any = track_call_id,
                 ) -> None:
                     try:
                         resp = self.handle_request(
@@ -463,6 +510,9 @@ class SkillMcpBridge:
                                 }
                             )
                     finally:
+                        if tracked_id is not None:
+                            with self._in_flight_lock:
+                                self._active_calls.pop(tracked_id, None)
                         if release_sem:
                             self._pending_sem.release()
 
@@ -481,3 +531,28 @@ class SkillMcpBridge:
         self._pool.shutdown(wait=True, cancel_futures=False)
         self._meta_pool.shutdown(wait=True, cancel_futures=False)
         self._stop_pool.shutdown(wait=True, cancel_futures=False)
+
+
+def run_skill_mcp_stdio(
+    *,
+    default_url: str,
+    server_name: str,
+    server_version: str = "1.0.0",
+    description: str | None = None,
+    argv: list[str] | None = None,
+) -> int:
+    """Standard CLI entrypoint bridging a robot Skill HTTP server over MCP stdio."""
+    parser = argparse.ArgumentParser(description=description or f"{server_name} MCP stdio bridge")
+    parser.add_argument(
+        "--skill-url",
+        default=default_url,
+        help=f"Skill HTTP server URL (default: {default_url})",
+    )
+    args = parser.parse_args(argv)
+    bridge = SkillMcpBridge(
+        skill_url=args.skill_url,
+        server_name=server_name,
+        server_version=server_version,
+    )
+    bridge.serve_stdio()
+    return 0

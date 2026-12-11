@@ -419,7 +419,12 @@ def create_workspace_app(
 
     # Optional Skill Server proxy
     if config.skill_server_url:
-        mount_skill_proxy(app, config.skill_server_url, auth=active_auth)
+        mount_skill_proxy(
+            app,
+            config.skill_server_url,
+            auth=active_auth,
+            control_enabled=config.capabilities.control_enabled,
+        )
 
     # Optional unified Collection Task Library (/api/collection/tasks)
     if task_library is not None:

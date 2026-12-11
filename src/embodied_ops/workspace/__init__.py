@@ -29,6 +29,7 @@ from .credentials import (
     set_password,
     verify_password,
 )
+from .helpers import SignalRingBuffer, probe_http_json, probe_skill_server
 
 __all__ = [
     "AUTH_DIRECTORY",
@@ -45,6 +46,7 @@ __all__ = [
     "PASSWORD_FILE",
     "SECONDARY_PASSWORD_FILE",
     "ServiceUnavailable",
+    "SignalRingBuffer",
     "TaskLibraryProvider",
     "TelemetryProvider",
     "TwinProvider",
@@ -53,6 +55,8 @@ __all__ = [
     "WorkspaceCapabilities",
     "add_secondary_password",
     "change_password",
+    "probe_http_json",
+    "probe_skill_server",
     "provision_credentials",
     "set_password",
     "verify_password",

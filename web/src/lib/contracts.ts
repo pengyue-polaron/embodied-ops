@@ -138,11 +138,23 @@ export type BimanualSignalSample = {
   left_gripper: number[] | null
   right_gripper: number[] | null
 }
+export type SignalGroupSpec = {
+  label: string
+  unit: string
+  joints: string[]
+  sources: string[]
+}
+export type GroupedSignalSample = {
+  seq: number
+  t: number
+  values: Record<string, SignalSources>
+}
 export type SignalWindow = {
   joints: string[]
+  groups?: Record<string, SignalGroupSpec>
   latest: number
   oldest: number
-  samples: (SignalSample | BimanualSignalSample)[]
+  samples: (SignalSample | BimanualSignalSample | GroupedSignalSample)[]
 }
 
 export type FieldValue = string | boolean

@@ -4,7 +4,7 @@ import { FormMessage } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { ReferenceOverlay, type CameraImage } from "@/components/reference-overlay"
 import { usePoll } from "@/lib/api"
-import type { Telemetry } from "@/lib/contracts"
+import { isCameraLive, isCameraOnline, type CameraDescriptor, type Telemetry } from "@/lib/contracts"
 
 const views = {
   raw: "Raw recording",
@@ -18,14 +18,28 @@ type Preview = {
   source: "live" | "last_input"
   timestamp_ms?: number
   task?: string
-  roi: { x: number; y: number; width: number; height: number }
-  front: CameraImage
-  wrist: CameraImage
+  roi?: { x: number; y: number; width: number; height: number }
+  [cameraId: string]: unknown
 }
 
-export function InferenceCameraPreview({ active, telemetry }: {
+function isCameraImage(value: unknown): value is CameraImage {
+  return (
+    typeof value === "object"
+    && value !== null
+    && typeof (value as CameraImage).src === "string"
+    && typeof (value as CameraImage).width === "number"
+    && typeof (value as CameraImage).height === "number"
+  )
+}
+
+function formatCameraLabel(id: string): string {
+  return id.replace(/[-_]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
+
+export function InferenceCameraPreview({ active, telemetry, cameras }: {
   active: boolean
   telemetry: Telemetry | null
+  cameras?: CameraDescriptor[]
 }) {
   const [view, setView] = useState<View>("raw")
   const liveView = view === "reference" ? "dataset" : view
@@ -36,6 +50,20 @@ export function InferenceCameraPreview({ active, telemetry }: {
   const time = preview?.timestamp_ms
     ? new Date(preview.timestamp_ms).toLocaleTimeString() : ""
 
+  const labelById = new Map((cameras ?? []).map((cam) => [cam.id, cam.label]))
+  const previewCameraIds = preview
+    ? Object.entries(preview)
+        .filter(([, entry]) => isCameraImage(entry))
+        .map(([id]) => id)
+    : []
+  const cameraIds = Array.from(
+    new Set([
+      ...(cameras ?? []).map((cam) => cam.id),
+      ...previewCameraIds,
+      ...Object.keys(telemetry?.cameras ?? {}),
+    ]),
+  )
+  const primaryCamera = cameraIds.includes("front") ? "front" : cameraIds[0]
 
   return (
     <section className="workspace-section" aria-label="Camera framing">
@@ -55,13 +83,16 @@ export function InferenceCameraPreview({ active, telemetry }: {
         <ReferenceOverlay active={active && view === "reference"}>
           {(reference, opacity) => (
             <div className="camera-previews" aria-label="Camera views">
-                {(["front", "wrist"] as const).map((name) => {
-                  const label = name === "front" ? "Agent View" : "Wrist View"
-                  const frame = preview?.[name]
+                {cameraIds.map((name) => {
+                  const label = labelById.get(name) ?? formatCameraLabel(name)
+                  const rawFrame = preview?.[name]
+                  const frame = isCameraImage(rawFrame) ? rawFrame : undefined
                   if (error && view === "raw") {
-                    return <Camera key={name} name={name} title={label} live={telemetry?.cameras[name] === true}
-                      online={telemetry?.devices?.[name]} active={active} />
+                    const camEntry = telemetry?.cameras?.[name]
+                    return <Camera key={name} name={name} title={label} live={isCameraLive(camEntry)}
+                      online={isCameraOnline(camEntry, telemetry?.devices?.[name])} active={active} />
                   }
+                  const referenceTarget = reference?.camera_id ?? primaryCamera
                   return (
                     <section className="workspace-section camera" key={name} aria-label={label}>
                       <header className="section-heading"><h2>{label}</h2>
@@ -69,13 +100,13 @@ export function InferenceCameraPreview({ active, telemetry }: {
                       </header>
                       <div className="camera-frame camera-frame-overlay">
                         {frame ? <img src={frame.src} alt={`${label} · ${views[view]}`} />
-                          : <p>{error ? "No frame" : "Waiting for camera pair"}</p>}
-                        {view === "reference" && name === "front" && frame && reference
+                          : <p>{error ? "No frame" : "Waiting for camera frame"}</p>}
+                        {view === "reference" && name === referenceTarget && frame && reference
                           && reference.width === frame.width && reference.height === frame.height
                           && <img className="reference-image" src={reference.src} alt=""
                             style={{ opacity }} aria-hidden="true" />}
                       </div>
-                      {view === "raw" && name === "front" && frame && <p className="muted">{region}</p>}
+                      {view === "raw" && name === primaryCamera && frame && region && <p className="muted">{region}</p>}
                     </section>
                   )
                 })}

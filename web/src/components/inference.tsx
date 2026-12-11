@@ -230,7 +230,7 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
       </div>
       {hasFramingPreview ? (
         <div className="panel-card">
-          <InferenceCameraPreview active={active} telemetry={telemetry} />
+          <InferenceCameraPreview active={active} telemetry={telemetry} cameras={cameraList} />
         </div>
       ) : (
         <div className="panel-card">
@@ -287,7 +287,7 @@ function InferenceField({
           )}
           {options.map(({ value: optVal, label }) => (
             <NativeSelectOption key={optVal} value={optVal}>
-              {(label || optVal).replace(/^((?:OOD · )?)Put the /, "$1")}
+              {label || optVal}
             </NativeSelectOption>
           ))}
         </NativeSelect>

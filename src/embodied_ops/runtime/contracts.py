@@ -202,6 +202,96 @@ class ArmSample:
 
 
 @dataclass(frozen=True, slots=True)
+class JointGroupSpec:
+    """Static specification for any named kinematic group (arm, dexterous hand, torso)."""
+
+    group_id: str
+    joint_names: tuple[str, ...]
+    unit: str = "rad"
+    lower_limits: tuple[float, ...] | None = None
+    upper_limits: tuple[float, ...] | None = None
+
+    def __post_init__(self) -> None:
+        _require_non_empty_text(self.group_id, "group_id")
+        _require_non_empty_text(self.unit, "unit")
+        if not isinstance(self.joint_names, (tuple, list)) or not self.joint_names:
+            raise ValueError("joint_names must be a non-empty sequence of names")
+        names = tuple(_require_non_empty_text(name, "joint name") for name in self.joint_names)
+        if len(set(names)) != len(names):
+            raise ValueError(f"duplicate joint name in group {self.group_id!r}")
+        object.__setattr__(self, "joint_names", names)
+        dof = len(names)
+        if (self.lower_limits is None) != (self.upper_limits is None):
+            raise ValueError("lower_limits and upper_limits must both be set or both None")
+        if self.lower_limits is not None and self.upper_limits is not None:
+            lower = _require_finite_tuple(self.lower_limits, "lower_limits")
+            upper = _require_finite_tuple(self.upper_limits, "upper_limits")
+            if len(lower) != dof or len(upper) != dof:
+                raise ValueError(
+                    f"joint limit lengths ({len(lower)}, {len(upper)}) must match dof {dof}"
+                )
+            for idx, (lo, hi) in enumerate(zip(lower, upper)):
+                if lo >= hi:
+                    raise ValueError(
+                        f"lower limit must be strictly less than upper limit for {names[idx]!r}"
+                    )
+            object.__setattr__(self, "lower_limits", lower)
+            object.__setattr__(self, "upper_limits", upper)
+
+    @property
+    def dof(self) -> int:
+        return len(self.joint_names)
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "group_id": self.group_id,
+            "joint_names": list(self.joint_names),
+            "dof": self.dof,
+            "unit": self.unit,
+        }
+        if self.lower_limits is not None and self.upper_limits is not None:
+            payload["lower_limits"] = list(self.lower_limits)
+            payload["upper_limits"] = list(self.upper_limits)
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
+class JointGroupSample:
+    """One measured or simulated state sample for a named joint group."""
+
+    group_id: str
+    positions: tuple[float, ...]
+    seq: int
+    monotonic_s: float
+    frame_time_s: float | None = None
+
+    def __post_init__(self) -> None:
+        _require_non_empty_text(self.group_id, "group_id")
+        if not isinstance(self.positions, (tuple, list)) or not self.positions:
+            raise ValueError("positions must be a non-empty sequence of finite floats")
+        object.__setattr__(self, "positions", _require_finite_tuple(self.positions, "positions"))
+        _require_non_negative_int(self.seq, "seq")
+        object.__setattr__(
+            self, "monotonic_s", _require_finite_float(self.monotonic_s, "monotonic_s")
+        )
+        if self.frame_time_s is not None:
+            object.__setattr__(
+                self, "frame_time_s", _require_finite_float(self.frame_time_s, "frame_time_s")
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "group_id": self.group_id,
+            "positions": [round(v, 6) for v in self.positions],
+            "seq": self.seq,
+            "monotonic_s": round(self.monotonic_s, 6),
+        }
+        if self.frame_time_s is not None:
+            payload["frame_time_s"] = round(self.frame_time_s, 6)
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
 class RobotSnapshot:
     """Multi-arm robot state snapshot with per-arm timestamps preserved."""
 
@@ -209,6 +299,7 @@ class RobotSnapshot:
     mode: str
     arms: Mapping[str, ArmSample]
     live: bool = True
+    groups: Mapping[str, JointGroupSample] = field(default_factory=dict)
     contacts: tuple[dict[str, Any], ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
     schema_version: str = RUNTIME_SNAPSHOT_SCHEMA
@@ -226,6 +317,16 @@ class RobotSnapshot:
                 raise ValueError(f"arms key {key!r} does not match sample.arm_id {sample.arm_id!r}")
             normalized[key] = sample
         object.__setattr__(self, "arms", MappingProxyType(normalized))
+        norm_groups: dict[str, JointGroupSample] = {}
+        for key, sample in self.groups.items():
+            if not isinstance(sample, JointGroupSample):
+                raise ValueError(f"groups[{key!r}] must be a JointGroupSample")
+            if key != sample.group_id:
+                raise ValueError(
+                    f"groups key {key!r} does not match sample.group_id {sample.group_id!r}"
+                )
+            norm_groups[key] = sample
+        object.__setattr__(self, "groups", MappingProxyType(norm_groups))
         object.__setattr__(self, "contacts", tuple(self.contacts))
 
     def arm(self, arm_id: str) -> ArmSample:
@@ -292,7 +393,7 @@ class RobotSnapshot:
                     )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "robot_id": self.robot_id,
             "mode": self.mode,
@@ -301,6 +402,11 @@ class RobotSnapshot:
             "contacts": list(self.contacts),
             "metadata": dict(self.metadata),
         }
+        if self.groups:
+            payload["groups"] = {
+                group_id: sample.to_dict() for group_id, sample in self.groups.items()
+            }
+        return payload
 
 
 @runtime_checkable

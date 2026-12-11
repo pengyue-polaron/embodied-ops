@@ -1,152 +1,77 @@
 <h1 align="center">embodied-ops</h1>
 
 <p align="center">
-  Zero-dependency operational workflows, runtime contracts, guarded skills, and inference leases for embodied AI.
+  Hardware-independent operational core and runtime design standard for embodied AI systems.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="Apache-2.0 License" src="https://img.shields.io/badge/License-Apache--2.0-blue.svg"></a>
 </p>
 
-`embodied-ops` is the hardware-independent shared layer sitting above robot and
-policy adapters (used by **OpenArm Runtime**, **Galaxea A1 Runtime**, and
-**Unitree G1 Runtime**). It
-provides a consistent CLI vocabulary, collection & task workflows, deterministic
-evaluation, atomic artifacts, an adapter-driven Operator Panel, multi-arm
-runtime snapshots & camera previews, unified HTTP/MCP guarded skills, and
-ownership-safe inference leases. **The core package has zero mandatory runtime
-dependencies** (pure Python standard library).
+`embodied-ops` is the shared operational foundation behind **OpenArm Runtime**, **Galaxea A1 Runtime**, and **Unitree G1 Runtime**. It packages the workflows, interfaces, and runtime contracts that stay the same across robots so each hardware repository can stay thin and focused on physical control. The core package uses only the Python standard library with zero mandatory runtime dependencies.
 
-## Install
+## Design Philosophy
+
+Embodied AI experiments share a surprisingly uniform lifecycle regardless of robot morphology. Teams collect demonstrations, curate and export datasets, run policies or grasp models, monitor cameras and joint telemetry, and expose safe skills to operators and AI agents. Every time a new arm or humanoid joins the lab, rebuilding the web console, dataset queue, camera preview server, or MCP bridge from scratch creates drift and maintenance overhead.
+
+`embodied-ops` separates the problem cleanly into two halves:
+
+1. **Physical authority belongs to the Runtime.** Each robot runtime owns its real-time motor control loop, hardware drivers, kinematics, inverse kinematics, collision boundaries, calibration, and physical safety limits.
+2. **Operational workflows and interaction belong to `embodied-ops`.** Everything above the actuator boundary lives here: the unified Web Workspace and 3D viewer shell, camera preview transport, guarded skill execution and MCP stdio bridge, LeRobot dataset recording and background export, inference leases, and lightweight GraspGen pose primitives.
+
+We follow five guiding principles across `embodied-ops` and every runtime built on top of it:
+
+- **Plain, minimal abstractions.** The cleanest abstraction is always the simplest one. Share real mechanics that repeat across robots, and never force unrelated hardware morphologies into an awkward common denominator.
+- **Unified operator semantics.** Every robot speaks the same operational language. Standard lifecycle actions such as **Ready**, **Park**, and **Reset** keep consistent names and expectations across platforms, while each runtime implements the exact physical posture and trajectory suited to its own mechanics.
+- **Avoid ROS by default.** Heavy middleware stacks coupled to specific Ubuntu releases slow down iteration and introduce fragile environment dependencies. Modern runtimes communicate directly with hardware over native C++, CAN, USB, or lightweight DDS and expose clean HTTP and MCP interfaces for humans and agents.
+- **Beat official baselines.** Vendor SDK examples and factory controllers are rarely optimal for real-world manipulation. Every runtime is expected to measure, calibrate, and tune its control loop, kinematics, and teleoperation ergonomics until it clearly outperforms the official baseline.
+- **No defensive over-engineering.** Write direct, readable code that solves real hardware and operational failures. Avoid speculative guard layers, bloated compatibility shims, and redundant abstraction towers.
+
+For the full engineering checklist when building or auditing a robot runtime, read [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md).
+
+## Supported Robot Runtimes
+
+| Runtime | Hardware | Real-Time Stack | Shared `embodied-ops` Surface |
+| --- | --- | --- | --- |
+| **OpenArm Runtime** | Bimanual 7-DoF OpenArm arms with wrist and workspace RealSense cameras | Native C++ SocketCAN loop | Web Workspace, 3D GLB twin, Camera Preview, Guarded Skills and MCP, LeRobot export, GraspGen |
+| **Galaxea A1 Runtime** | Single-arm 6-DoF Galaxea A1 with SO leader and dual cameras | Native C++ USB-CDC loop | Web Workspace, 3D GLB twin, Camera Preview, Guarded Skills and MCP, Inference Framing, LeRobot export |
+| **Unitree G1 Runtime** | Dual-arm Unitree G1 humanoid with Dex3-1 dexterous hands | Native CycloneDDS and low-latency arm controller | Web Workspace, 3D GLB twin, Grouped Arm and Hand Signals, Guarded Skills and MCP, Teleop Clutch |
+
+## Shared Capabilities
+
+| Area | Package | What It Provides |
+| --- | --- | --- |
+| Unified Web Workspace | `embodied_ops.workspace` | Shared `aiohttp` shell, packaged React and Three.js UI, dynamic robot favicon, skill and MJPEG proxies, HTTP health probes, and generic named-group `SignalRingBuffer` |
+| Guarded Skills and MCP | `embodied_ops.skills` | Single-source `SkillRegistry`, exclusive `SkillExecutionGate` with cancellation epochs, stdlib `SkillHttpServer`, and `SkillMcpBridge` with `run_skill_mcp_stdio` |
+| Runtime Contracts | `embodied_ops.runtime` | `ArmSpec`, `ArmSample`, `JointGroupSpec`, `JointGroupSample`, `RobotSnapshot`, `ThreadedCameraPreviewServer`, `CameraPreviewHttpServer`, and `HttpCameraReader` |
+| Inference and GraspGen | `embodied_ops.inference` | `InferenceEndpoint`, ownership-safe `ManagedInferenceLease`, `GraspGenHttpClient`, and pure-stdlib `GraspCandidate` transform, pre-grasp, and ranking primitives |
+| Collection and Datasets | `embodied_ops.collection`, `embodied_ops.datasets`, `embodied_ops.export_queue` | Interactive capture protocol, leading-stillness trimming, `AtomicLeRobotEpisode` atomic staging and commit, `IdleExportWorker`, and LeRobot v3 to v2.1 conversion |
+| Operator Panel and Tasks | `embodied_ops.operator_panel`, `embodied_ops.task_registry`, `embodied_ops.evaluation` | Standardized workflow and posture form builders, process supervision, create-only task prompt registries, and deterministic evaluation plans |
+| Teleoperation Primitives | `embodied_ops.teleop` | Source-neutral Cartesian targets, `CartesianClutchMapper`, `CartesianTargetGuard`, and optional ZeroMQ transport |
+
+## Installation
+
+Install the zero-dependency core or enable only the extras your runtime needs:
 
 ```bash
 python -m pip install embodied-ops
 
-# Only when using the Hugging Face artifact provider
-python -m pip install "embodied-ops[huggingface]"
+# Unified Web Workspace server and React UI
+python -m pip install "embodied-ops[web]"
 
-# Shared LeRobot v3 validation and v3-to-v2.1 conversion
+# LeRobot v3 atomic dataset writer and v2.1 exporter
 python -m pip install "embodied-ops[lerobot-dataset]"
 
-# Source-neutral Cartesian teleoperation over ZeroMQ
+# Hugging Face artifact publishing and retrieval
+python -m pip install "embodied-ops[huggingface]"
+
+# ZeroMQ Cartesian teleoperation transport
 python -m pip install "embodied-ops[teleop-zmq]"
-
-# Unified aiohttp Web Workspace + React 19 UI
-python -m pip install "embodied-ops[web]"
 ```
 
-## Scope
+## Quick Start
 
-| Area | Package / Module | Public contract |
-| --- | --- | --- |
-| Runtime observation | `embodied_ops.runtime` | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader` / `FreshCameraReader` (`camera.py`), `ThreadedCameraPreviewServer` (`camera_preview.py`), and stdlib `CameraPreviewHttpServer` (`/healthz`, `/{role}.mjpg`, `/snapshot/{role}.jpg`) + strict `HttpCameraReader` (`camera_http.py`) |
-| Guarded skills & MCP | `embodied_ops.skills` | Single-source `SkillRegistry`, atomic `SkillExecutionGate` (per-invocation `CancellationToken`, `stop_generation` epochs, `run_exclusive()`), stdlib `SkillHttpServer` + `run_skill_http_server` (`/healthz`, `/api/skills/{catalog,invoke,stop}`, `/api/camera/{role}.jpg`, plus robot routes), and bounded-pool `SkillMcpBridge` with dedicated stop fast-path |
-| Inference lifecycle | `embodied_ops.inference` | `InferenceEndpoint`, ownership-safe `ManagedInferenceLease` & `ManagedResource` (borrowed-resource preservation, rollback preserving primary exceptions), and strict stdlib `GraspGenHttpClient` |
-| CLI | `embodied_ops.console` | Stable `INFO`/`STEP`/`PASS`/`WARN`/`FAIL` presentation, shared hardware-check tables, human/JSON dataset reports, and live status lines |
-| Collection | `embodied_ops.collection` | Standard session/capture wording, Enter-to-Start/Save/Discard/Quit actions, reset-point policy, streaming leading-stillness trimming, portable experiment IDs, freshness and pair-skew checks |
-| Tasks & Evaluation | `embodied_ops.task_registry`, `evaluation` | Strict create-only JSON prompt catalogs, number/id/exact-prompt selection, deterministic `EvaluationPlan` slots, and portable progress summaries |
-| Artifacts | `embodied_ops.artifacts`, `artifact_store` | Atomic directory/file publication, exact manifests, verified Hugging Face retrieval, contract digests, and pinned code environments |
-| Operator Panel & Workspace | `embodied_ops.operator_panel`, `embodied_ops.workspace`, `embodied_ops.export_queue` | Versioned catalog/form/event/workflow-status schemas, unified `aiohttp` Web Workspace + packaged React 19 / Three.js UI + dynamic robot SVG favicon, `IdleExportWorker` + `run_export_job`/`run_export_cli`, minimal `PanelAdapter`, normalized camera health, exclusive owned-process supervision, run-scoped terminal/button input gates |
-| Teleoperation | `embodied_ops.teleop` | Source-neutral target/status/feedback/command/episode schemas, lossy latest-state ZMQ PUB/SUB, idempotent commands, shared `CartesianClutchMapper` & `CartesianTargetGuard`, atomic manifests |
-| Dataset interoperability | `embodied_ops.datasets` (`direct`, `lerobot`) | Atomic `AtomicLeRobotEpisode` staging/hardlink/commit transactions, LeRobot v3 payload-graph validation, and format-only v3-to-v2.1 conversion; robot runtimes own schemas, task policy, and provenance |
-
-### Ownership Boundary
-
-`embodied-ops` owns cross-robot **operational mechanics, observation contracts,
-coordination leases, and skill/MCP transport**. Robot repositories still own
-**physical actuator authority**, drivers (CAN/serial/ROS), unit conversion,
-kinematics/IK/collision planners, hardware safety relays, camera drivers & JPEG
-encoding, model weights, and deployment profiles. See
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full ownership matrix
-and explicit non-goals.
-
----
-
-## Runtime, Camera Preview & Guarded Skills (`v0.14`)
-
-### Multi-arm snapshots & camera preview
-
-```python
-from embodied_ops.runtime import (
-    ArmSample,
-    ArmSpec,
-    CameraPreviewHttpServer,
-    HttpCameraReader,
-    RobotSnapshot,
-)
-
-# Any CameraReader (e.g., OpenArm CameraPreviewServer, A1 CameraWebPreview / DirectCameraService)
-# can be served over stdlib HTTP (/healthz, /{role}.mjpg, /snapshot/{role}.jpg) with
-# X-Frame-Seq and X-Frame-Age-Ms headers, and consumed read-only without reopening hardware:
-preview_server = CameraPreviewHttpServer(reader, host="127.0.0.1", port=8765)
-url = preview_server.start()
-remote_reader = HttpCameraReader(url, roles=("front", "wrist"), role_aliases={"front": "agent"})
-frame = remote_reader.latest_jpeg("front")
-```
-
-### Unified HTTP & MCP skills
-
-```python
-from embodied_ops.skills import (
-    SkillExecutionGate,
-    SkillHttpServer,
-    SkillMcpBridge,
-    SkillRegistry,
-    SkillSpec,
-)
-
-gate = SkillExecutionGate()
-registry = SkillRegistry(robot_id="example-arm", gate=gate)
-registry.register(
-    SkillSpec(name="get_state", description="Read robot state", access="read"),
-    lambda _args, _ctx: {"ok": True},
-)
-registry.register(
-    SkillSpec(name="stop", description="Cancel active motion", access="control"),
-    lambda _args, _ctx: {"ok": True, **gate.cancel_active().to_dict()},
-)
-
-server = SkillHttpServer(registry, host="127.0.0.1", port=8780, camera_reader=remote_reader)
-base_url = server.start()  # Serves /healthz, /api/skills/{catalog,invoke,stop}, /api/camera/{role}.jpg
-
-bridge = SkillMcpBridge(skill_url=base_url)  # Exposes robot_* MCP tools over stdio
-bridge.serve_stdio()
-```
-
-### Ownership-safe inference leases
-
-```python
-from embodied_ops.inference import (
-    GraspGenHttpClient,
-    InferenceEndpoint,
-    ManagedInferenceLease,
-    ManagedResource,
-)
-
-lease = ManagedInferenceLease(
-    endpoint=InferenceEndpoint(url="http://127.0.0.1:8890", protocol="http", model_id="graspgen"),
-    resources=[
-        ManagedResource.from_lifecycle(
-            "gpu-worker", is_alive=check_worker, start=start_worker, stop=stop_worker
-        ),
-        ManagedResource.from_lifecycle(
-            "ssh-tunnel", is_alive=check_tunnel, start=start_tunnel, stop=stop_tunnel
-        ),
-    ],
-)
-with lease as endpoint:
-    client = GraspGenHttpClient(endpoint.url)
-    grasps = client.infer_from_depth_b64(
-        depth_mm_b64=..., height=480, width=640, fx=..., fy=..., cx=..., cy=...
-    )
-# Already-running ("borrowed") resources stay alive; only newly started ("owned") resources stop.
-```
-
----
-
-## Unified Web Workspace (`embodied-ops[web]`)
-
-A robot repository implements `PanelAdapter` (for supervised workflows) and attaches only the capabilities it supports (`WorkflowProvider`, `TelemetryProvider`, `CameraStreamProvider`, `TaskLibraryProvider`, `TwinProvider`, `SkillProxy`, optional `PasswordCookieAuth`). The unified `aiohttp` shell and packaged React 19 UI drive tabs dynamically from `GET /api/capabilities`:
+### Launch a Unified Web Workspace
 
 ```python
 from embodied_ops.operator_panel import OperatorPanelApplication
@@ -168,38 +93,76 @@ run_workspace(
 )
 ```
 
-`GET /api/status` returns a versioned, read-only workflow snapshot (`run_id`,
-`revision`, `input_revision`, lifecycle state, typed progress, and currently
-accepted guarded-input actions). See
-[`src/embodied_ops/operator_panel/README.md`](src/embodied_ops/operator_panel/README.md)
-for adapter contracts, and [`docs/source-calibration.md`](docs/source-calibration.md)
-for teleoperation source calibration provenance.
-
-## Atomic Artifacts & Evaluation Plans
+### Expose Guarded Skills over HTTP and MCP
 
 ```python
-from pathlib import Path
-from embodied_ops import EvaluationPlan, OutputDirectoryTransaction
-
-with OutputDirectoryTransaction(Path("runs/eval-001")) as tx:
-    assert tx.path is not None
-    (tx.path / "metrics.json").write_text("{}\n")
-    tx.commit()
-
-plan = EvaluationPlan(
-    identifier="fruit-placement",
-    task_ids=("apple_bowl", "mango_plate"),
-    attempts_per_task=3,
+from embodied_ops.skills import (
+    SkillExecutionGate,
+    SkillHttpServer,
+    SkillRegistry,
+    SkillSpec,
+    run_skill_mcp_stdio,
 )
-for slot in plan.slots():
-    print(slot.sequence, slot.total, slot.task_id)
+
+gate = SkillExecutionGate()
+registry = SkillRegistry(robot_id="example-arm", gate=gate)
+registry.register(
+    SkillSpec(name="get_state", description="Read robot state", access="read"),
+    lambda _args, _ctx: {"ok": True},
+)
+registry.register(
+    SkillSpec(name="stop", description="Cancel active motion", access="control"),
+    lambda _args, _ctx: {"ok": True, **gate.cancel_active().to_dict()},
+)
+
+server = SkillHttpServer(registry, host="127.0.0.1", port=8780)
+server.serve_forever()
 ```
+
+A runtime MCP entrypoint reduces to a single call:
+
+```python
+from embodied_ops.skills import run_skill_mcp_stdio
+
+raise SystemExit(
+    run_skill_mcp_stdio(
+        default_url="http://127.0.0.1:8780",
+        server_name="example-arm-skills",
+    )
+)
+```
+
+### Transform and Rank GraspGen Candidates
+
+```python
+from embodied_ops.inference import GraspCandidate, GraspGenHttpClient, filter_and_rank_grasps
+
+client = GraspGenHttpClient("http://127.0.0.1:8890")
+raw = client.infer_from_depth_b64(depth_mm_b64=..., height=480, width=640, fx=..., fy=..., cx=..., cy=...)
+candidates = [
+    GraspCandidate(
+        position_m=tuple(item["position"]),
+        quat_wxyz=tuple(item["quat_wxyz"]),
+        score=item["score"],
+        width_m=item.get("width_m"),
+        frame=item.get("frame", "camera"),
+    ).transformed(t_base_cam, frame="base")
+    for item in raw["candidates"]
+]
+best = filter_and_rank_grasps(candidates, min_score=0.5, max_results=5)
+```
+
+## Documentation
+
+- [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md): Design standard for building and documenting robot runtimes
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): Ownership matrix and explicit non-goals
+- [`src/embodied_ops/operator_panel/README.md`](src/embodied_ops/operator_panel/README.md): Panel adapter contract
+- [`docs/source-calibration.md`](docs/source-calibration.md): Teleoperation source calibration provenance
 
 ## Development
 
 ```bash
 uv sync --all-extras --dev
-uv run --all-extras pytest -q
-uv run ruff check .
-uv run ruff format --check .
+uv run ruff check src/
+npm --prefix web ci && npm --prefix web run build
 ```

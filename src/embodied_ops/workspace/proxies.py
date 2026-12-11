@@ -40,6 +40,7 @@ def mount_skill_proxy(
     upstream_url: str,
     *,
     auth: AuthPolicy,
+    control_enabled: bool = True,
     prefix: str = "/api/skills",
     read_timeout_s: float = 3.0,
     write_timeout_s: float = 30.0,
@@ -72,6 +73,12 @@ def mount_skill_proxy(
             )
 
     async def _proxy_json_post(request: web.Request, upstream_path: str) -> web.Response:
+        if not control_enabled:
+            return web.json_response(
+                {"ok": False, "error": "Skill controls are disabled"},
+                status=403,
+                headers={"Cache-Control": "no-store"},
+            )
         require_same_origin(request, strict=auth.strict_origin)
         raw_body = await request.read()
         session = _get_session(app)
