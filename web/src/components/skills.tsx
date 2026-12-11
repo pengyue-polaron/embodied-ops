@@ -9,7 +9,13 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { json, useCommand, usePoll } from "@/lib/api"
-import type { SkillCatalogResponse, SkillSpecItem, Telemetry, WorkspaceCapabilities } from "@/lib/contracts"
+import {
+  normalizeWorkflow,
+  type SkillCatalogResponse,
+  type SkillSpecItem,
+  type Telemetry,
+  type WorkspaceCapabilities,
+} from "@/lib/contracts"
 
 type SkillHealth = {
   ok: boolean
@@ -164,6 +170,16 @@ export default function Skills({
     Object.keys(telemetry?.cameras ?? {}).length > 0
 
   const skills = catalog?.skills ?? []
+  const activeWf = normalizeWorkflow(telemetry?.workflow)
+  const skillStarting = !!(
+    activeWf?.available &&
+    activeWf.active &&
+    activeWf.workflow === "skill-server"
+  )
+  const busyWorkflow =
+    activeWf?.available && activeWf.active && activeWf.workflow !== "skill-server"
+      ? activeWf.workflow
+      : null
   const selected: SkillSpecItem | undefined =
     skills.find((s) => s.name === selectedName) ?? skills[0]
   const isReal = health?.backend === "real"
@@ -283,10 +299,12 @@ export default function Skills({
     <div className="skills-page">
       <div className="skills-toolbar">
         <div className="row">
-          <Status tone={online ? "ok" : healthErr ? "error" : "neutral"}>
+          <Status tone={online ? "ok" : skillStarting ? "warning" : healthErr ? "error" : "neutral"}>
             {online
               ? `Skill Server · ${health?.backend ?? "ready"}`
-              : "Skill Server offline"}
+              : skillStarting
+                ? "Starting Skill Server…"
+                : "Skill Server offline"}
           </Status>
           {health?.gate && (
             <span className="meta-pill">
@@ -353,10 +371,15 @@ export default function Skills({
       {!online && (
         <div className="inline-hint">
           <span>
-            Skill Server is offline on <code>/api/skills</code>.
+            {skillStarting
+              ? "Starting Skill Server… waiting for /api/skills/health."
+              : busyWorkflow
+                ? `Skill Server offline while "${busyWorkflow}" is active.`
+                : <>Skill Server is offline on <code>/api/skills</code>.</>}
           </span>
           <div className="row">
-            {onStartSkillServer &&
+            {!skillStarting &&
+              onStartSkillServer &&
               (skillServerBackends && skillServerBackends.length > 0 ? (
                 skillServerBackends.map((opt) => (
                   <Button

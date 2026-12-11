@@ -43,14 +43,13 @@ const iconByWorkflow: Record<string, LucideIcon> = {
   teleop: Gamepad2,
   collect: Play,
   "skill-server": Cpu,
-  "control-real": Cpu,
   "dataset-doctor": Database,
   "export-v21": Download,
   evaluate: Activity,
   batch: ListChecks,
 }
 
-const motionWorkflows = new Set(["reset", "teleop", "collect", "control-real", "evaluate", "batch"])
+const motionWorkflows = new Set(["reset", "teleop", "collect", "evaluate", "batch"])
 
 const stateLabels: Record<string, string> = {
   idle: "Idle",

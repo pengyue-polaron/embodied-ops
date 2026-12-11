@@ -9,7 +9,13 @@ import { FormMessage, Status, type Confirm } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { json, useCommand } from "@/lib/api"
-import type { Telemetry, TwinArmState, TwinState, WorkspaceCapabilities } from "@/lib/contracts"
+import {
+  normalizeWorkflow,
+  type Telemetry,
+  type TwinArmState,
+  type TwinState,
+  type WorkspaceCapabilities,
+} from "@/lib/contracts"
 import { useTheme, type ResolvedTheme } from "@/lib/theme"
 
 type ClearanceInfo = {
@@ -135,6 +141,16 @@ export default function Twin3D({
 
   const activePoses = previewPoses ?? twin?.link_poses ?? null
   const skillOnline = telemetry?.skill_server?.online === true
+  const activeWf = normalizeWorkflow(telemetry?.workflow)
+  const skillStarting = !!(
+    activeWf?.available &&
+    activeWf.active &&
+    activeWf.workflow === "skill-server"
+  )
+  const busyWorkflow =
+    activeWf?.available && activeWf.active && activeWf.workflow !== "skill-server"
+      ? activeWf.workflow
+      : null
   const transforms = telemetry?.transforms ?? []
   const displayTcp = ikInfo?.tcp.position ?? previewTcp ?? activeArm?.tcp.position ?? null
 
@@ -581,9 +597,16 @@ export default function Twin3D({
             {!skillOnline && (
               <>
                 <div className="inline-hint">
-                  <span>Skill Server offline (preview only)</span>
+                  <span>
+                    {skillStarting
+                      ? "Starting Skill Server…"
+                      : busyWorkflow
+                        ? `Skill Server offline (${busyWorkflow} active)`
+                        : "Skill Server offline (preview only)"}
+                  </span>
                   <div className="row">
-                    {onStartSkillServer &&
+                    {!skillStarting &&
+                      onStartSkillServer &&
                       (skillServerBackends && skillServerBackends.length > 0 ? (
                         skillServerBackends.map((opt) => (
                           <Button
