@@ -75,13 +75,10 @@ class JointActionContract:
         out: list[tuple[float, ...]] = []
         for step_idx, step in enumerate(absolute_chunk):
             if len(step) != dof:
-                raise ValueError(
-                    f"chunk step {step_idx} has length {len(step)}, expected {dof}"
-                )
+                raise ValueError(f"chunk step {step_idx} has length {len(step)}, expected {dof}")
             out.append(
                 tuple(
-                    _finite(val, f"chunk[{step_idx}][{j}]") - ref[j]
-                    for j, val in enumerate(step)
+                    _finite(val, f"chunk[{step_idx}][{j}]") - ref[j] for j, val in enumerate(step)
                 )
             )
         return tuple(out)
@@ -98,13 +95,10 @@ class JointActionContract:
         out: list[tuple[float, ...]] = []
         for step_idx, step in enumerate(relative_chunk):
             if len(step) != dof:
-                raise ValueError(
-                    f"chunk step {step_idx} has length {len(step)}, expected {dof}"
-                )
+                raise ValueError(f"chunk step {step_idx} has length {len(step)}, expected {dof}")
             out.append(
                 tuple(
-                    ref[j] + _finite(val, f"chunk[{step_idx}][{j}]")
-                    for j, val in enumerate(step)
+                    ref[j] + _finite(val, f"chunk[{step_idx}][{j}]") for j, val in enumerate(step)
                 )
             )
         return tuple(out)

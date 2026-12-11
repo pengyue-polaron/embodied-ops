@@ -163,11 +163,14 @@ def test_mcp_stop_invalidates_queued_mutation_and_http_clean_shutdown() -> None:
         ]
         stream = _DelayedLineStream(lines, delay_before_index=2, wait_event=first_started)
         out_buf = io.StringIO()
-        bridge = SkillMcpBridge(skill_url=url, max_workers=1, max_pending_requests=4, stdin=stream, stdout=out_buf)
+        bridge = SkillMcpBridge(
+            skill_url=url, max_workers=1, max_pending_requests=4, stdin=stream, stdout=out_buf
+        )
         bridge.serve_stdio()
 
         responses = {
-            msg["id"]: msg for msg in (json.loads(line) for line in out_buf.getvalue().splitlines() if line)
+            msg["id"]: msg
+            for msg in (json.loads(line) for line in out_buf.getvalue().splitlines() if line)
         }
         assert set(responses) == {1, 2, 3, 4}
         assert second_ran[0] is False  # Critical: queued pre-stop mutation MUST NOT run!
@@ -182,7 +185,9 @@ def test_mcp_stop_invalidates_queued_mutation_and_http_clean_shutdown() -> None:
 
 
 class _DelayedLineStream:
-    def __init__(self, lines: list[str], *, delay_before_index: int, wait_event: threading.Event) -> None:
+    def __init__(
+        self, lines: list[str], *, delay_before_index: int, wait_event: threading.Event
+    ) -> None:
         self._lines = lines
         self._delay_idx = delay_before_index
         self._wait_event = wait_event
@@ -192,3 +197,102 @@ class _DelayedLineStream:
             if idx == self._delay_idx:
                 assert self._wait_event.wait(timeout=3.0)
             yield line + "\n"
+
+
+def test_gate_run_exclusive_and_http_camera_snapshot():
+    import urllib.error
+    import urllib.request
+
+    from embodied_ops.runtime import CameraFrame
+
+    gate = SkillExecutionGate()
+    assert gate.run_exclusive("move", lambda tok: {"ok": True, "inv": tok.invocation_id})["ok"]
+
+    # Pre-cancelled token short-circuits cleanly
+    from embodied_ops.skills import CancellationToken
+
+    cancelled_tok = CancellationToken("pre")
+    cancelled_tok.cancel("already_stopped")
+    res = gate.run_exclusive("move", lambda _t: {"ok": True}, token=cancelled_tok)
+    assert res["ok"] is False and res["reason"] == "CANCELLED"
+
+    # Built-in /api/camera/{role}.jpg served from camera_reader
+    class _SingleCam:
+        def camera_roles(self) -> tuple[str, ...]:
+            return ("front",)
+
+        def latest_jpeg(self, role: str) -> CameraFrame | None:
+            if role == "front":
+                return CameraFrame(
+                    role="front", jpeg_bytes=b"\xff\xd8snap\xff\xd9", seq=12, monotonic_s=1.0
+                )
+            return None
+
+    reg = SkillRegistry(robot_id="cam-test", gate=gate)
+    srv = SkillHttpServer(reg, host="127.0.0.1", port=0, camera_reader=_SingleCam())
+    url = srv.start()
+    try:
+        with urllib.request.urlopen(f"{url}/api/camera/front.jpg", timeout=2.0) as resp:
+            assert resp.status == 200
+            assert resp.read() == b"\xff\xd8snap\xff\xd9"
+            assert resp.headers.get("X-Frame-Seq") == "12"
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(f"{url}/api/camera/missing.jpg", timeout=2.0)
+        assert exc_info.value.code == 404
+    finally:
+        srv.close()
+
+
+def test_gate_run_exclusive_rejects_foreign_or_expired_token():
+    from embodied_ops.skills import CancellationToken
+
+    gate = SkillExecutionGate()
+    foreign = CancellationToken("foreign-id")
+    res = gate.run_exclusive("move", lambda _t: {"ok": True}, token=foreign)
+    assert res["ok"] is False and res["reason"] == "BUSY"
+
+    # Reusing the genuinely active lease token succeeds
+    with gate.admit("outer") as lease:
+        ok_res = gate.run_exclusive(
+            "inner", lambda tok: {"ok": True, "id": tok.invocation_id}, token=lease.token
+        )
+        assert ok_res == {"ok": True, "id": lease.invocation_id}
+    # After lease exit, the same token is expired and rejected
+    expired_res = gate.run_exclusive("after", lambda _t: {"ok": True}, token=lease.token)
+    assert expired_res["ok"] is False and expired_res["reason"] == "BUSY"
+
+
+def test_gate_run_exclusive_pins_lease_even_if_outer_lease_releases():
+    gate = SkillExecutionGate()
+    entered = threading.Event()
+    proceed = threading.Event()
+    observed_cancel = []
+
+    lease = gate.admit("outer")
+
+    def _worker() -> None:
+        def _body(tok):
+            entered.set()
+            proceed.wait(timeout=2.0)
+            observed_cancel.append(tok.is_cancelled)
+            return {"ok": True}
+
+        gate.run_exclusive("inner", _body, token=lease.token)
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    assert entered.wait(timeout=2.0)
+
+    # Release outer lease while inner callback is still executing
+    lease.release()
+    assert gate.is_busy is True
+    # A second mutation must still be rejected as BUSY
+    second = gate.run_exclusive("other", lambda _t: {"ok": True})
+    assert second["ok"] is False and second["reason"] == "BUSY"
+    # Stop must still reach the running inner callback
+    outcome = gate.cancel_active("emergency")
+    assert outcome.was_active is True
+    proceed.set()
+    t.join(timeout=2.0)
+    assert observed_cancel == [True]
+    assert gate.is_busy is False

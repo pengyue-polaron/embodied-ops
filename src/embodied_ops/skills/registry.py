@@ -220,7 +220,11 @@ class SkillRegistry:
         if entry is None or skill_name is None:
             return SkillResult(
                 ok=False,
-                payload={"ok": False, "reason": "UNKNOWN_SKILL", "detail": f"unknown skill {name_or_mcp!r}"},
+                payload={
+                    "ok": False,
+                    "reason": "UNKNOWN_SKILL",
+                    "detail": f"unknown skill {name_or_mcp!r}",
+                },
                 status_code=404,
             )
 

@@ -82,7 +82,9 @@ class SkillMcpBridge:
         headers = {"Content-Type": "application/json"} if data is not None else {}
         req = Request(f"{self.skill_url}{path}", data=data, headers=headers, method=method)
         try:
-            with urlopen(req, timeout=self.http_timeout_s if timeout_s is None else timeout_s) as resp:
+            with urlopen(
+                req, timeout=self.http_timeout_s if timeout_s is None else timeout_s
+            ) as resp:
                 raw = resp.read().decode("utf-8")
                 parsed = json.loads(raw)
                 if not isinstance(parsed, dict):
@@ -224,7 +226,11 @@ class SkillMcpBridge:
             ).to_dict()
 
         cur_gen = self._current_stop_gen()
-        if expected_stop_generation is not None and cur_gen is not None and cur_gen != expected_stop_generation:
+        if (
+            expected_stop_generation is not None
+            and cur_gen is not None
+            and cur_gen != expected_stop_generation
+        ):
             return {
                 "ok": False,
                 "reason": "CANCELLED",
@@ -269,7 +275,9 @@ class SkillMcpBridge:
             if self.registry is not None:
                 self.registry.request_stop("mcp_cancelled")
             else:
-                res = self._http_json("POST", "/api/skills/stop", {"reason": "mcp_cancelled"}, timeout_s=5.0)
+                res = self._http_json(
+                    "POST", "/api/skills/stop", {"reason": "mcp_cancelled"}, timeout_s=5.0
+                )
                 if isinstance(res.get("stop_generation"), int):
                     with self._stop_gen_lock:
                         self._server_stop_gen = max(
@@ -315,7 +323,10 @@ class SkillMcpBridge:
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "error": {"code": -32602, "message": "tools/call params.arguments must be an object"},
+                    "error": {
+                        "code": -32602,
+                        "message": "tools/call params.arguments must be an object",
+                    },
                 }
             result = self.call_tool(
                 tool_name,
@@ -383,7 +394,12 @@ class SkillMcpBridge:
                 is_stop = (method == "tools/call" and self._is_control_tool(tool_name)) or (
                     method == "notifications/cancelled"
                 )
-                is_meta = method in ("initialize", "ping", "tools/list", "notifications/initialized")
+                is_meta = method in (
+                    "initialize",
+                    "ping",
+                    "tools/list",
+                    "notifications/initialized",
+                )
 
                 if is_stop:
                     self._bump_local_epoch()

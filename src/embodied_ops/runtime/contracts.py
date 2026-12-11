@@ -24,7 +24,10 @@ def _require_non_empty_text(value: object, label: str) -> str:
 def _require_finite_float(value: object, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         raise ValueError(f"{label} must be a finite number")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{label} must be a finite number") from exc
     if not math.isfinite(result):
         raise ValueError(f"{label} must be a finite number")
     return result
@@ -40,6 +43,28 @@ def _require_finite_tuple(values: object, label: str) -> tuple[float, ...]:
     if not isinstance(values, (tuple, list)):
         raise ValueError(f"{label} must be a sequence of finite numbers")
     return tuple(_require_finite_float(item, f"{label}[{idx}]") for idx, item in enumerate(values))
+
+
+def validate_finite_vector(
+    values: object,
+    *,
+    expected_len: int,
+    label: str = "vector",
+) -> tuple[float, ...]:
+    """Validate fixed-length ordered sequence of finite real numbers (rejecting sets/mappings/bools)."""
+    if isinstance(expected_len, bool) or not isinstance(expected_len, int) or expected_len <= 0:
+        raise ValueError("expected_len must be a positive integer")
+    if isinstance(values, (str, bytes, bytearray, Mapping, set, frozenset)):
+        raise ValueError(f"{label} must be an ordered sequence of {expected_len} finite numbers")
+    try:
+        seq = tuple(values)  # type: ignore[arg-type]
+    except TypeError as exc:
+        raise ValueError(
+            f"{label} must be an ordered sequence of {expected_len} finite numbers"
+        ) from exc
+    if len(seq) != expected_len:
+        raise ValueError(f"{label} must have {expected_len} values, got {len(seq)}")
+    return tuple(_require_finite_float(item, f"{label}[{idx}]") for idx, item in enumerate(seq))
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +154,9 @@ class ArmSample:
                 raise ValueError(f"gripper_open_fraction must be within [0, 1], got {grip}")
             object.__setattr__(self, "gripper_open_fraction", grip)
         _require_non_negative_int(self.seq, "seq")
-        object.__setattr__(self, "monotonic_s", _require_finite_float(self.monotonic_s, "monotonic_s"))
+        object.__setattr__(
+            self, "monotonic_s", _require_finite_float(self.monotonic_s, "monotonic_s")
+        )
         if self.frame_time_s is not None:
             object.__setattr__(
                 self, "frame_time_s", _require_finite_float(self.frame_time_s, "frame_time_s")
@@ -158,9 +185,7 @@ class ArmSample:
             "q_rad": [round(v, 6) for v in self.q_rad],
             "q_deg": [round(math.degrees(v), 3) for v in self.q_rad],
             "gripper_open_fraction": (
-                None
-                if self.gripper_open_fraction is None
-                else round(self.gripper_open_fraction, 4)
+                None if self.gripper_open_fraction is None else round(self.gripper_open_fraction, 4)
             ),
             "seq": self.seq,
             "monotonic_s": round(self.monotonic_s, 6),
@@ -198,9 +223,7 @@ class RobotSnapshot:
             if not isinstance(sample, ArmSample):
                 raise ValueError(f"arms[{key!r}] must be an ArmSample")
             if key != sample.arm_id:
-                raise ValueError(
-                    f"arms key {key!r} does not match sample.arm_id {sample.arm_id!r}"
-                )
+                raise ValueError(f"arms key {key!r} does not match sample.arm_id {sample.arm_id!r}")
             normalized[key] = sample
         object.__setattr__(self, "arms", MappingProxyType(normalized))
         object.__setattr__(self, "contacts", tuple(self.contacts))
@@ -254,7 +277,9 @@ class RobotSnapshot:
         now = time.monotonic() if now_s is None else _require_finite_float(now_s, "now_s")
         arm_list = list(self.arms.values())
         for sample in arm_list:
-            require_fresh_sample(sample, label=f"arm:{sample.arm_id}", now_s=now, max_age_s=max_age_s)
+            require_fresh_sample(
+                sample, label=f"arm:{sample.arm_id}", now_s=now, max_age_s=max_age_s
+            )
         if max_pair_skew_s is not None and len(arm_list) > 1:
             for idx in range(len(arm_list)):
                 for other_idx in range(idx + 1, len(arm_list)):

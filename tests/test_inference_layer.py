@@ -35,8 +35,12 @@ def test_joint_action_contract_roundtrip_and_gripper_bounds() -> None:
     with pytest.raises(ValueError, match="finite"):
         JointActionContract.to_relative_chunk(ref, ((math.nan,) * 6,))
 
-    assert JointActionContract.normalize_gripper(52.0, min_value=0.0, max_value=104.0) == pytest.approx(0.5)
-    assert JointActionContract.denormalize_gripper(0.5, min_value=0.0, max_value=104.0) == pytest.approx(52.0)
+    assert JointActionContract.normalize_gripper(
+        52.0, min_value=0.0, max_value=104.0
+    ) == pytest.approx(0.5)
+    assert JointActionContract.denormalize_gripper(
+        0.5, min_value=0.0, max_value=104.0
+    ) == pytest.approx(52.0)
 
 
 def test_managed_inference_lease_borrowed_survival_rollback_and_primary_exc_preservation() -> None:
@@ -151,7 +155,9 @@ def test_graspgen_http_client_decodes_valid_and_structured_error_responses() -> 
             if mode[0] == "422":
                 self._send(422, json.dumps({"detail": "point cloud too sparse"}).encode("utf-8"))
                 return
-            self._send(200, json.dumps({"ok": True, "candidates": [{"score": 0.92}]}).encode("utf-8"))
+            self._send(
+                200, json.dumps({"ok": True, "candidates": [{"score": 0.92}]}).encode("utf-8")
+            )
 
     httpd = HTTPServer(("127.0.0.1", 0), _FakeGraspHandler)
     port = httpd.server_address[1]

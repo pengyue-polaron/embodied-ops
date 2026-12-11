@@ -119,11 +119,7 @@ class SessionLeaseManager:
     def command_session_id(self) -> str | None:
         self.expire_stale()
         with self._lock:
-            return (
-                self._command_session_id
-                if self._slot_state in ("held", "dispatching")
-                else None
-            )
+            return self._command_session_id if self._slot_state in ("held", "dispatching") else None
 
     @property
     def active_session_count(self) -> int:

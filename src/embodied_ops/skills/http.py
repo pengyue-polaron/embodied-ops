@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -10,8 +11,9 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from ..runtime.camera import CameraReader, _is_valid_role_segment
 from .registry import SkillRegistry
 
 DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -52,6 +54,7 @@ class SkillHttpServer:
         custom_get_handler: CustomHandler | None = None,
         custom_delete_handler: CustomHandler | None = None,
         health_provider: Callable[[], dict[str, Any]] | None = None,
+        camera_reader: CameraReader | Callable[[], CameraReader | None] | None = None,
         max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
         socket_timeout_s: float = DEFAULT_SOCKET_TIMEOUT_S,
         owns_registry_lifecycle: bool = True,
@@ -68,6 +71,7 @@ class SkillHttpServer:
         self._custom_get_handler = custom_get_handler
         self._custom_delete_handler = custom_delete_handler
         self._health_provider = health_provider
+        self._camera_reader = camera_reader
         self._lifecycle_lock = threading.Lock()
         self._httpd: ThreadingHTTPServer | None = None
         self._accept_thread: threading.Thread | None = None
@@ -111,11 +115,21 @@ class SkillHttpServer:
                         if outer._active_workers == 0:
                             outer._workers_cv.notify_all()
 
-            def _send_raw(self, status: int, content_type: str, body: bytes) -> None:
+            def _send_raw(
+                self,
+                status: int,
+                content_type: str,
+                body: bytes,
+                *,
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
+                if extra_headers:
+                    for key, value in extra_headers.items():
+                        self.send_header(key, value)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -172,7 +186,11 @@ class SkillHttpServer:
                 if not isinstance(parsed, dict):
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
-                        {"ok": False, "reason": "INVALID_JSON", "detail": "body must be a JSON object"},
+                        {
+                            "ok": False,
+                            "reason": "INVALID_JSON",
+                            "detail": "body must be a JSON object",
+                        },
                     )
                     return None
                 return parsed
@@ -232,7 +250,57 @@ class SkillHttpServer:
                         self._send_raw(status, content_type, data)
                         return
 
-                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "reason": "NOT_FOUND", "path": path})
+                if (
+                    outer._camera_reader is not None
+                    and path.startswith("/api/camera/")
+                    and path.endswith(".jpg")
+                    and path.count("/") == 3
+                ):
+                    role = unquote(path[len("/api/camera/") : -len(".jpg")])
+                    if not _is_valid_role_segment(role):
+                        self._send_json(
+                            HTTPStatus.NOT_FOUND,
+                            {"ok": False, "reason": "NOT_FOUND", "path": path},
+                        )
+                        return
+                    reader = (
+                        outer._camera_reader()
+                        if callable(outer._camera_reader)
+                        else outer._camera_reader
+                    )
+                    frame = reader.latest_jpeg(role) if reader is not None else None
+                    if frame is None:
+                        self._send_json(
+                            HTTPStatus.NOT_FOUND,
+                            {"ok": False, "reason": "NO_FRAME", "detail": f"No frame for {role}"},
+                        )
+                        return
+                    age_s = time.monotonic() - float(frame.monotonic_s)
+                    if not math.isfinite(age_s) or age_s < 0.0:
+                        self._send_json(
+                            HTTPStatus.SERVICE_UNAVAILABLE,
+                            {
+                                "ok": False,
+                                "reason": "INVALID_TIMESTAMP",
+                                "detail": f"Invalid future timestamp for {role}",
+                            },
+                        )
+                        return
+                    headers = {
+                        "X-Frame-Seq": str(frame.seq),
+                        "X-Frame-Age-Ms": f"{age_s * 1000.0:.2f}",
+                    }
+                    self._send_raw(
+                        int(HTTPStatus.OK),
+                        "image/jpeg",
+                        frame.jpeg_bytes,
+                        extra_headers=headers,
+                    )
+                    return
+
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"ok": False, "reason": "NOT_FOUND", "path": path}
+                )
 
             def do_POST(self) -> None:
                 parsed = urlsplit(self.path)
@@ -246,7 +314,9 @@ class SkillHttpServer:
                     skill_name = body.get("skill")
                     arguments = body.get("arguments", {})
                     exp_gen = body.get("expected_stop_generation")
-                    if exp_gen is not None and (isinstance(exp_gen, bool) or not isinstance(exp_gen, int)):
+                    if exp_gen is not None and (
+                        isinstance(exp_gen, bool) or not isinstance(exp_gen, int)
+                    ):
                         self._send_json(
                             HTTPStatus.BAD_REQUEST,
                             {
@@ -259,7 +329,11 @@ class SkillHttpServer:
                     if not isinstance(skill_name, str) or not skill_name:
                         self._send_json(
                             HTTPStatus.BAD_REQUEST,
-                            {"ok": False, "reason": "INVALID_ARGUMENTS", "detail": "missing string field 'skill'"},
+                            {
+                                "ok": False,
+                                "reason": "INVALID_ARGUMENTS",
+                                "detail": "missing string field 'skill'",
+                            },
                         )
                         return
                     result = outer.registry.invoke(
@@ -282,7 +356,9 @@ class SkillHttpServer:
                     self._dispatch_binding(binding, body, query)
                     return
 
-                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "reason": "NOT_FOUND", "path": path})
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"ok": False, "reason": "NOT_FOUND", "path": path}
+                )
 
             def do_DELETE(self) -> None:
                 parsed = urlsplit(self.path)
@@ -301,7 +377,9 @@ class SkillHttpServer:
                         self._send_raw(status, content_type, data)
                         return
 
-                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "reason": "NOT_FOUND", "path": path})
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"ok": False, "reason": "NOT_FOUND", "path": path}
+                )
 
         return _Handler
 
@@ -384,7 +462,9 @@ class SkillHttpServer:
         try:
             if httpd is not None:
                 if same_thread:
-                    threading.Thread(target=httpd.shutdown, name="skill-http-stop", daemon=True).start()
+                    threading.Thread(
+                        target=httpd.shutdown, name="skill-http-stop", daemon=True
+                    ).start()
                 else:
                     httpd.shutdown()
             if accept_thread is not None and accept_thread is not threading.current_thread():

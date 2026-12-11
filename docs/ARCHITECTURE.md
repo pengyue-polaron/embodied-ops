@@ -1,66 +1,106 @@
 # Architecture
 
-`embodied-ops` is the hardware-independent operational layer shared by embodied
-systems. It standardizes workflows and data mechanics that have the same
-semantics across multiple robot integrations. It is not a universal robot API.
+`embodied-ops` is the zero-dependency operational and coordination layer shared
+across embodied robot stacks (**OpenArm Runtime** and **Galaxea A1 Runtime**).
+It standardizes workflows, runtime observation contracts, guarded skill
+execution, and inference lifecycle mechanics that share the exact same semantics
+across robots — without becoming a monolithic robot framework.
 
-## Ownership
+## Ownership Matrix
 
 | Layer | `embodied-ops` owns | Robot Runtime owns |
 | --- | --- | --- |
-| Operator workflow | CLI levels, check/dataset result presentation, collection decisions and summaries, task selection, evaluation plans, Panel schemas and supervision | Available commands, readiness gates, workflow composition and hardware decisions |
-| Operational status | Versioned workflow snapshots, lifecycle states, run/input revisions, phase-aware guarded-input visibility, stale/replay rejection, and owned-process termination | Native telemetry mapping, field sanitization, network exposure, action allowlists, and any control transport |
-| Foxglove presentation | Robot-neutral Collection Console, strict per-layout topic/service state, and organization-layout API mechanics | Native messages/services, bridge lifecycle, concrete layout, URDF/sensors, network policy, and action authorization |
-| Artifacts | Atomic publication, digests, verified provider retrieval and pinned code environments | Artifact identity, model policy, credentials and retention |
-| Timing | Freshness, pair-skew and portable progress contracts | Sensor clocks, capture ownership and acceptable limits |
-| Cartesian teleoperation | Source-neutral target/status/feedback/command and recording schemas, frame geometry, latest-state transport, idempotent command acknowledgement, shared relative-clutch mapping, dropout/reacquisition guard, and atomic episode manifests | Device protocol, calibration, thresholds, native action conversion, workspace/physical safety policy, cameras, task fields, and retention |
-| Dataset interoperability | Shared format readers, validators and conversions proven by at least two integrations | Robot feature schema, task policy, provenance, collection and derivative configuration |
-| Runtime observation & leases (`embodied_ops.runtime`) | Multi-arm `ArmSpec`/`ArmSample`/`RobotSnapshot` (radians, per-arm `seq`/`monotonic_s`, normalized gripper), `CameraFrame`/`CameraReader`, and fail-closed `SessionLeaseManager` (multi-observer, exclusive command lease, independent heartbeat & command-inactivity watchdogs) | Hardware drivers, ROS/CAN/serial I/O, unit conversion, actuator authority, calibration, physical safety, and reset |
-| Guarded skills (`embodied_ops.skills`) | Single-source `SkillRegistry`, atomic `SkillExecutionGate` with per-invocation cancellation tokens (covering preparation and execution), stdlib `SkillHttpServer` (canonical + robot-owned routes), and bounded-pool `SkillMcpBridge` with control fast-path | Planners, IK solvers, collision models, trajectory parameterization, perception/grasp transforms, and hardware execution |
-| Inference lifecycle (`embodied_ops.inference`) | `InferenceEndpoint`, `InferenceProvider`, ownership-safe `ManagedInferenceLease` (independent resource rollback, borrowed-worker preservation), `JointActionContract` (chunk-relative & gripper normalization), and stdlib `GraspGenHttpClient` | Model weights, SSH/systemd deployment profiles, policy wire transports, preprocessing, and action scaling |
-| Hardware | Nothing | Drivers, ROS/CAN/cameras, command leases, safety limits, calibration and reset |
+| Runtime observation & coordination (`embodied_ops.runtime`) | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader`, stdlib `CameraPreviewHttpServer` & `HttpCameraReader`, and fail-closed `SessionLeaseManager` (multi-observer, exclusive command lease, independent heartbeat & command-inactivity watchdogs) | Hardware drivers (CAN/serial/ROS), unit conversion, physical actuator authority, motor enable/disable, calibration, physical safety relays, joint-limit policy (clamp vs reject), and reset |
+| Guarded skills & MCP (`embodied_ops.skills`) | Single-source `SkillRegistry`, atomic `SkillExecutionGate` (`CancellationToken`, `stop_generation` epochs, `run_exclusive()`), stdlib `SkillHttpServer` (`/healthz`, `/api/skills/{catalog,invoke,stop}`, `/api/camera/{role}.jpg`, plus robot-owned `RouteBinding`s), and bounded-pool `SkillMcpBridge` with dedicated stop fast-path | Planners, IK solvers (e.g., `mink` QP-IK on OpenArm, `FastLmIkSolver` / `TRAC-IK` on A1), collision models, trajectory parameterization/pacing, perception/grasp transforms, and hardware execution |
+| Inference lifecycle (`embodied_ops.inference`) | `InferenceEndpoint`, `InferenceProvider` / `ExternalEndpointProvider`, ownership-safe `ManagedInferenceLease` (independent resource rollback, borrowed-resource preservation, primary-exception preservation), `JointActionContract`, and strict stdlib `GraspGenHttpClient` | Model weights, SSH/systemd deployment profiles, policy wire transports (e.g., OpenPI WebSocket/MessagePack, OAP1), preprocessing, and action scaling |
+| Operator workflow & Panel (`embodied_ops.operator_panel`, `console`, `collection`, `task_registry`, `evaluation`) | CLI levels, check/dataset presentation, collection interaction & summaries, task catalogs, deterministic evaluation plans, versioned Panel schemas, run-scoped terminal/button input gates, and exclusive owned-process supervision | Available commands, readiness gates, workflow composition, Web 3D digital twin / Viser dashboards, and hardware decisions |
+| Foxglove presentation (`embodied_ops.foxglove`) | Robot-neutral Collection Console, strict per-layout topic/service state, and organization-layout API mechanics | Native messages/services, bridge lifecycle, concrete layout, URDF/sensors, network policy, and action authorization |
+| Artifacts (`embodied_ops.artifacts`, `artifact_store`) | Atomic directory/file publication, manifests & SHA-256 digests, verified provider retrieval, and pinned code environments | Artifact identity, model policy, credentials, and retention |
+| Cartesian teleoperation (`embodied_ops.teleop`) | Source-neutral target/status/feedback/command/episode schemas, latest-state ZMQ PUB/SUB, idempotent commands, `CartesianClutchMapper`, `CartesianTargetGuard`, and atomic episode manifests | Device protocol, calibration, thresholds, native action conversion, workspace/physical safety policy, cameras, and retention |
+| Dataset interoperability (`embodied_ops.datasets.lerobot`) | LeRobot v3 payload-graph validation and format-only v3-to-v2.1 conversion proven by OpenArm Runtime and Galaxea A1 Runtime | Robot feature schema, task policy, provenance, collection, and derivative configuration |
+| Hardware | **Nothing** | Drivers, SocketCAN/serial/ROS, physical safety limits, emergency stops, calibration, and reset |
 
-Optional integrations must be isolated behind extras so importing the core
-package remains dependency-free. Provider or dataset dependencies are loaded
-only when the corresponding feature is used.
+Optional integrations (`huggingface`, `lerobot-dataset`, `teleop-zmq`,
+`teleop-foxglove`) are strictly isolated behind extras so importing the core
+package (`embodied_ops`, `embodied_ops.runtime`, `embodied_ops.skills`,
+`embodied_ops.inference`) remains 100% pure Python stdlib.
 
-## Current scope
+---
 
-Version 0.10 implements the operator-workflow, artifact, timing, task,
-evaluation, Operator Panel, Foxglove-presentation, and dataset-interoperability
-rows above. The shared
-dataset module validates LeRobot v3 metadata/payload graphs and builds the
-format-only portion of v2.1 derivatives. Galaxea A1 and VLAI L1 provide the
-robot feature requirements, task/provenance checks, publication transaction,
-and robot-specific derivative metadata around that engine.
+## Key Semantic Invariants
 
-General-purpose local robot transports are not a public `embodied-ops` contract.
-The experimental generic RPC API released in 0.2 was removed in 0.3 before the
-workflow boundary stabilized. The narrow Cartesian teleoperation data plane is
-an exception proven by independent ManiSkill and MuJoCo backends: it exchanges
-operator intent and action-aligned observation, but it does not expose a robot
-driver, lease, or hardware lifecycle. A broader transport may return only after at least two
-operational Runtime implementations demonstrate the same manifest, session,
-lease and fail-closed semantics. Until then, robot-specific protocols stay with
-their Runtime repository.
+### Coordination leases vs. physical actuator authority
+`SessionLeaseManager` in `embodied_ops.runtime` standardizes **session-level
+coordination**: allowing multiple read-only observers, at most one exclusive
+command holder, strict monotonic command sequence & timestamps, deferred release
+while a dispatch is in flight, and fail-closed latching on uncertain release
+callbacks. It never talks to motors or overrides hardware safety: the robot
+runtime remains solely responsible for actuator enablement, relay interlocks,
+torque/velocity limits, and physical fault handling.
 
-The Operator Panel's read-only status endpoint is a presentation contract, not
-a robot transport. The shared Foxglove console consumes a sanitized projection
-through Runtime-supplied topic and Trigger-service names stored in each layout;
-it contains no robot identity or endpoint defaults. The Runtime owns the native
-mapping, bridge process, allowlists, network exposure, concrete layout, and
-service authorization. Every forwarded input must carry the current run id and
-input-gate revision and still pass the declared action check. Command arguments
-and terminal history require deliberate sanitization before wider exposure.
+### Camera preview & cross-clock freshness
+`CameraPreviewHttpServer` serves cached JPEG frames from any `CameraReader` on:
+- `GET /healthz` (and `/health`): by default (when no custom `health_provider`
+  is supplied), returns HTTP `200` when all configured streams are ready,
+  fresh, and error-free; HTTP `503` otherwise.
+- `GET /snapshot/{role}.jpg`: latest cached JPEG with `X-Frame-Seq` and
+  `X-Frame-Age-Ms` response headers (invalid future-dated frames are rejected
+  with HTTP `503`).
+- `GET /{role}.mjpg`: deduplicated, FPS-throttled `multipart/x-mixed-replace`.
 
-## Dependency direction
+`HttpCameraReader` consumes `/snapshot/{role}.jpg` without opening hardware
+devices and reconstructs a conservative local timestamp
+`monotonic_s = t_request_start - (X-Frame-Age-Ms / 1000)` so freshness checks
+stay valid across both localhost and LAN hops without sharing OS clock domains.
+By default (`allow_missing_age_header=True`), legacy servers omitting
+`X-Frame-Age-Ms` fall back to `t_request_start`; strict callers (such as
+Galaxea A1) set `allow_missing_age_header=False` to reject headerless snapshots.
+
+### Canonical Skill HTTP & MCP surface
+Every robot using `SkillHttpServer` exposes the exact same discovery, health,
+invocation, and cancellation contract:
+- `GET /healthz` (and `/health`)
+- `GET /api/skills/catalog` — single source of truth for MCP tool schemas and
+  current `stop_generation`
+- `POST /api/skills/invoke` — dispatches any registered skill (supporting
+  `expected_stop_generation` to reject mutations queued before a stop)
+- `POST /api/skills/stop` — stop fast-path that immediately trips the active
+  `CancellationToken` and increments `stop_generation` without waiting for the
+  active skill to unwind (while running its fast synchronous stop hook)
+- `GET /api/camera/{role}.jpg` — built-in JPEG snapshot route whenever a
+  `camera_reader` is attached
+
+Robots may bind legacy/ergonomic routes (e.g., `/api/state`, `/api/scene`,
+`/api/skill/*`) via `RouteBinding` onto the same `SkillRegistry`. While
+transport and discovery are identical across robots, **skill argument payloads
+remain robot-specific** (e.g., OpenArm requires `side` + 7 joints; Galaxea A1
+uses a single 6-DOF arm).
+
+---
+
+## Explicit Non-Goals (What Stays Out of `embodied-ops`)
+
+To prevent leaky abstractions and dependency bloat, the following intentionally
+remain in each robot runtime repository:
+- Camera capture drivers, V4L2/RealSense SDKs, OpenCV/JPEG encoding, and
+  zero-copy raw RGB-D IPC sockets
+- Robot backends, URDF/MJCF models, IK solvers, collision checkers, and
+  trajectory planners/pacers
+- Actuator limits, hardware relays, CAN/serial/ROS 1/ROS 2 transport code, and
+  C++ real-time controllers
+- Robot-specific web dashboards (OpenArm MuJoCo 3D twin, Galaxea A1 Viser)
+- SSH/systemd GPU worker deployment profiles and NumPy/MessagePack policy wire
+  clients
+
+---
+
+## Dependency Direction
 
 ```text
-embodied-ops core and optional data mechanics
-  -> robot-specific workflow/data adapter
-  -> framework adapters and Runtime client
-  -> robot Runtime, safety and hardware owners
+embodied-ops (pure stdlib core + optional extras)
+  -> robot-specific adapters (runtime/skills/inference/panel/datasets)
+  -> robot Runtime, planners, safety relays, and hardware owners (C++ / ROS / CAN)
 ```
 
-Dependencies must not point upward from a hardware or transport layer into an
-application collection module merely to reuse a type or helper.
+Dependencies must never point upward from hardware or transport layers into
+application collection modules merely to reuse a helper type.

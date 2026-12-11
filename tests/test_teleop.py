@@ -26,7 +26,7 @@ from embodied_ops.teleop import (
 
 
 def test_package_version_matches_unified_runtime_release() -> None:
-    assert __version__ == "0.11.0"
+    assert __version__ == "0.11.2"
 
 
 def target(seq: int = 1) -> TeleopTarget:

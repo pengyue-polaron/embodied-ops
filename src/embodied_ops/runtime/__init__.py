@@ -1,12 +1,13 @@
 """Shared runtime state, camera, and fail-closed session lease contracts."""
 
-from .camera import CameraFrame, CameraReader
+from .camera import CameraFrame, CameraPreviewHttpServer, CameraReader, HttpCameraReader
 from .contracts import (
     RUNTIME_SNAPSHOT_SCHEMA,
     ArmSample,
     ArmSpec,
     RobotSnapshot,
     StateReader,
+    validate_finite_vector,
 )
 from .lease import (
     CommandLeaseUnavailableError,
@@ -25,7 +26,9 @@ __all__ = [
     "ArmSample",
     "ArmSpec",
     "CameraFrame",
+    "CameraPreviewHttpServer",
     "CameraReader",
+    "HttpCameraReader",
     "CommandLeaseUnavailableError",
     "CommandSequenceError",
     "FailClosedLeaseError",
@@ -37,4 +40,5 @@ __all__ = [
     "SessionMode",
     "StateReader",
     "UncertainLeaseStateError",
+    "validate_finite_vector",
 ]

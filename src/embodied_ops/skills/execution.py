@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 
 class ExecutionState(str, Enum):
@@ -132,6 +134,7 @@ class SkillExecutionGate:
         self._active_id: str | None = None
         self._active_skill: str | None = None
         self._active_token: CancellationToken | None = None
+        self._active_hold_count: int = 0
         self._stop_generation: int = 0
 
     @property
@@ -184,12 +187,80 @@ class SkillExecutionGate:
             self._active_id = invocation_id
             self._active_skill = skill_name
             self._active_token = token
+            self._active_hold_count = 1
             return ExecutionLease(
                 self,
                 invocation_id=invocation_id,
                 skill_name=skill_name,
                 token=token,
             )
+
+    def run_exclusive(
+        self,
+        skill_name: str,
+        fn: Callable[[CancellationToken], dict[str, Any]],
+        *,
+        token: CancellationToken | None = None,
+        expected_stop_generation: int | None = None,
+    ) -> dict[str, Any]:
+        """Run one mutating skill body under admission control or reuse an admitted token.
+
+        When ``token`` is supplied, verifies under the gate lock that it matches the
+        currently active lease (preventing expired or foreign tokens from bypassing
+        admission). Converts admission rejections into canonical error payloads.
+        """
+        if token is not None:
+            with self._lock:
+                if self._state in (ExecutionState.CLOSING, ExecutionState.CLOSED):
+                    return {
+                        "ok": False,
+                        "action": skill_name,
+                        "reason": "CLOSED",
+                        "detail": f"skill gate is {self._state.value}",
+                    }
+                if (
+                    expected_stop_generation is not None
+                    and self._stop_generation != expected_stop_generation
+                ):
+                    return {
+                        "ok": False,
+                        "action": skill_name,
+                        "reason": "CANCELLED",
+                        "detail": "cancelled by stop before execution",
+                    }
+                if token.is_cancelled:
+                    return {
+                        "ok": False,
+                        "action": skill_name,
+                        "reason": "CANCELLED",
+                        "detail": token.reason or "cancelled before execution",
+                    }
+                if (
+                    self._active_token is not token
+                    or self._active_id != token.invocation_id
+                    or self._state is not ExecutionState.ACTIVE
+                ):
+                    return {
+                        "ok": False,
+                        "action": skill_name,
+                        "reason": "BUSY",
+                        "detail": "supplied token is not the active execution lease",
+                    }
+                self._active_hold_count += 1
+            try:
+                return fn(token)
+            finally:
+                self._release(token.invocation_id)
+        try:
+            lease = self.admit(skill_name, expected_stop_generation=expected_stop_generation)
+        except SkillBusyError as exc:
+            return {"ok": False, "action": skill_name, "reason": "BUSY", "detail": str(exc)}
+        except SkillClosedError as exc:
+            return {"ok": False, "action": skill_name, "reason": "CLOSED", "detail": str(exc)}
+        except SkillCancelledError as exc:
+            return {"ok": False, "action": skill_name, "reason": "CANCELLED", "detail": str(exc)}
+        with lease:
+            return fn(lease.token)
 
     def cancel_active(self, reason: str = "stop_requested") -> CancelOutcome:
         """Signal the active invocation to cancel without blocking on execution."""
@@ -249,6 +320,9 @@ class SkillExecutionGate:
     def _release(self, invocation_id: str) -> None:
         with self._lock:
             if self._active_id != invocation_id:
+                return
+            self._active_hold_count = max(0, self._active_hold_count - 1)
+            if self._active_hold_count > 0:
                 return
             self._active_id = None
             self._active_skill = None
