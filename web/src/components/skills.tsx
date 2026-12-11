@@ -1,8 +1,12 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { ArrowRight, Home, OctagonX, ParkingCircle, Play, RefreshCw, Video } from "lucide-react"
 import { CameraPipStrip } from "@/components/camera-pip"
 import { FormMessage, Status, type Confirm } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { json, useCommand, usePoll } from "@/lib/api"
 import type { SkillCatalogResponse, SkillSpecItem, Telemetry, WorkspaceCapabilities } from "@/lib/contracts"
@@ -17,18 +21,123 @@ type SkillHealth = {
   error?: string
 }
 
+type JsonSchemaProp = {
+  type?: string | string[]
+  enum?: unknown[]
+  default?: unknown
+  minimum?: number
+  maximum?: number
+  description?: string
+}
+
+function primarySchemaType(prop: JsonSchemaProp): string {
+  if (Array.isArray(prop.type)) {
+    return prop.type.find((t) => t !== "null") ?? prop.type[0] ?? "string"
+  }
+  return prop.type ?? "string"
+}
+
+function schemaProperties(skill?: SkillSpecItem): [string, JsonSchemaProp][] {
+  const props = skill?.input_schema?.properties
+  if (!props || typeof props !== "object") return []
+  return Object.entries(props as Record<string, JsonSchemaProp>)
+}
+
+function schemaRequired(skill?: SkillSpecItem): Set<string> {
+  const req = skill?.input_schema?.required
+  return new Set(Array.isArray(req) ? req.filter((x): x is string => typeof x === "string") : [])
+}
+
+function buildDefaults(skill: SkillSpecItem): Record<string, unknown> {
+  const defaults: Record<string, unknown> = {}
+  for (const [key, prop] of schemaProperties(skill)) {
+    if (prop && "default" in prop && prop.default !== undefined) {
+      defaults[key] = prop.default
+    }
+  }
+  return defaults
+}
+
+function objectToFormDraft(
+  skill: SkillSpecItem,
+  obj: Record<string, unknown>,
+): Record<string, string | boolean> {
+  const draft: Record<string, string | boolean> = {}
+  for (const [key, prop] of schemaProperties(skill)) {
+    const t = primarySchemaType(prop)
+    const val = obj[key]
+    if (t === "boolean") {
+      draft[key] = val === true
+    } else if (val === undefined || val === null) {
+      draft[key] = ""
+    } else if (t === "array" || t === "object" || typeof val === "object") {
+      draft[key] = JSON.stringify(val)
+    } else {
+      draft[key] = String(val)
+    }
+  }
+  return draft
+}
+
+function formDraftToObject(
+  skill: SkillSpecItem,
+  draft: Record<string, string | boolean>,
+  extraArgs: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const req = schemaRequired(skill)
+  const out: Record<string, unknown> = { ...extraArgs }
+  for (const [key, prop] of schemaProperties(skill)) {
+    const t = primarySchemaType(prop)
+    const raw = draft[key]
+    if (t === "boolean") {
+      if (typeof raw === "boolean" && (raw || "default" in prop || req.has(key))) {
+        out[key] = raw
+      }
+      continue
+    }
+    const text = typeof raw === "string" ? raw.trim() : ""
+    if (text === "") {
+      if (req.has(key)) throw new Error(`Field "${key}" is required.`)
+      continue
+    }
+    if (prop.enum && prop.enum.length > 0) {
+      const matched = prop.enum.find((v) => String(v) === text)
+      out[key] = matched !== undefined ? matched : text
+    } else if (t === "integer" || t === "number") {
+      const num = Number(text)
+      if (!Number.isFinite(num) || (t === "integer" && !Number.isInteger(num))) {
+        throw new Error(`Field "${key}" must be a valid ${t}.`)
+      }
+      out[key] = num
+    } else if (t === "array" || t === "object") {
+      try {
+        out[key] = JSON.parse(text)
+      } catch {
+        throw new Error(`Field "${key}" must be valid JSON ${t}.`)
+      }
+    } else {
+      out[key] = text
+    }
+  }
+  return out
+}
+
 export default function Skills({
   capabilities,
   telemetry,
   active,
   confirm,
   openOperations,
+  onStartCameras,
+  cameraMessage,
 }: {
   capabilities: WorkspaceCapabilities
   telemetry: Telemetry | null
   active: boolean
   confirm: Confirm
   openOperations?: () => void
+  onStartCameras?: () => void
+  cameraMessage?: { text: string; error?: boolean }
 }) {
   const { value: health, error: healthErr } = usePoll<SkillHealth>("/api/skills/health", 1000, active)
   const online = health?.ok === true
@@ -36,6 +145,10 @@ export default function Skills({
   const { value: state } = usePoll<Record<string, unknown>>("/api/skills/state", 750, active && online)
 
   const [selectedName, setSelectedName] = useState("")
+  const [initializedSkill, setInitializedSkill] = useState("")
+  const [inputMode, setInputMode] = useState<"form" | "json">("form")
+  const [formDraft, setFormDraft] = useState<Record<string, string | boolean>>({})
+  const [extraArgs, setExtraArgs] = useState<Record<string, unknown>>({})
   const [argsText, setArgsText] = useState("{}")
   const [lastResult, setLastResult] = useState<string>("")
   const [showCameras, setShowCameras] = useState(false)
@@ -48,18 +161,67 @@ export default function Skills({
   const selected: SkillSpecItem | undefined =
     skills.find((s) => s.name === selectedName) ?? skills[0]
   const isReal = health?.backend === "real"
+  const props = schemaProperties(selected)
+  const required = schemaRequired(selected)
+  const hasSchemaForm = props.length > 0
+
+  function applySkillDefaults(skill: SkillSpecItem) {
+    const defaults = buildDefaults(skill)
+    setArgsText(JSON.stringify(defaults, null, 2))
+    setFormDraft(objectToFormDraft(skill, defaults))
+    setExtraArgs({})
+    setInitializedSkill(skill.name)
+    command.setMessage(undefined)
+  }
+
+  useEffect(() => {
+    if (selected && initializedSkill !== selected.name) {
+      applySkillDefaults(selected)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.name])
 
   function selectSkill(skill: SkillSpecItem) {
     setSelectedName(skill.name)
-    const props = (skill.input_schema?.properties ?? {}) as Record<
-      string,
-      { default?: unknown }
-    >
-    const defaults: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(props)) {
-      if (v && "default" in v && v.default !== undefined) defaults[k] = v.default
+    applySkillDefaults(skill)
+  }
+
+  function switchMode(next: "form" | "json") {
+    if (!selected || next === inputMode) return
+    command.setMessage(undefined)
+    if (next === "json") {
+      try {
+        const obj = formDraftToObject(selected, formDraft, extraArgs)
+        setArgsText(JSON.stringify(obj, null, 2))
+        setInputMode("json")
+      } catch (err) {
+        command.setMessage({
+          text: err instanceof Error ? err.message : "Fix form errors before switching to JSON.",
+          error: true,
+        })
+      }
+    } else {
+      try {
+        const parsed = JSON.parse(argsText || "{}")
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Arguments must be a JSON object before switching to Form.")
+        }
+        const record = parsed as Record<string, unknown>
+        const knownKeys = new Set(schemaProperties(selected).map(([k]) => k))
+        const preserved: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(record)) {
+          if (!knownKeys.has(k)) preserved[k] = v
+        }
+        setExtraArgs(preserved)
+        setFormDraft(objectToFormDraft(selected, record))
+        setInputMode("form")
+      } catch (err) {
+        command.setMessage({
+          text: err instanceof Error ? err.message : "Arguments must be valid JSON before switching to Form.",
+          error: true,
+        })
+      }
     }
-    setArgsText(JSON.stringify(defaults, null, 2))
   }
 
   async function invokeSkill(skillName: string, args: Record<string, unknown>, access: string) {
@@ -85,13 +247,18 @@ export default function Skills({
     if (!selected) return
     void command.run(async () => {
       let parsed: Record<string, unknown>
-      try {
-        parsed = JSON.parse(argsText || "{}")
-      } catch {
-        throw new Error("Arguments must be valid JSON.")
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("Arguments must be a JSON object.")
+      if (hasSchemaForm && inputMode === "form") {
+        parsed = formDraftToObject(selected, formDraft, extraArgs)
+        setArgsText(JSON.stringify(parsed, null, 2))
+      } else {
+        try {
+          parsed = JSON.parse(argsText || "{}")
+        } catch {
+          throw new Error("Arguments must be valid JSON.")
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Arguments must be a JSON object.")
+        }
       }
       await invokeSkill(selected.name, parsed, selected.access)
     })
@@ -172,6 +339,8 @@ export default function Skills({
           capabilities={capabilities}
           telemetry={telemetry}
           active={active && showCameras}
+          onStartCameras={onStartCameras}
+          cameraMessage={cameraMessage}
         />
       )}
 
@@ -190,7 +359,7 @@ export default function Skills({
 
       {online && (
         <div className="skills-grid">
-          <section className="workspace-section" aria-label="Registered skills">
+          <section className="workspace-section panel-card" aria-label="Registered skills">
             <header className="section-heading">
               <h2>Skill catalog</h2>
               <span className="muted">{skills.length} skills</span>
@@ -218,24 +387,124 @@ export default function Skills({
 
           <div className="workspace-column">
             {selected && (
-              <section className="workspace-section" aria-label="Skill runner">
+              <section className="workspace-section panel-card" aria-label="Skill runner">
                 <header className="section-heading">
                   <h2>{selected.name}</h2>
-                  <span className="access-badge" data-access={selected.access}>
-                    {selected.access}
-                  </span>
+                  <div className="row">
+                    {hasSchemaForm && (
+                      <div className="mode-switch" role="group" aria-label="Argument editor mode">
+                        <button
+                          type="button"
+                          aria-pressed={inputMode === "form"}
+                          onClick={() => switchMode("form")}
+                        >
+                          Form
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={inputMode === "json"}
+                          onClick={() => switchMode("json")}
+                        >
+                          JSON
+                        </button>
+                      </div>
+                    )}
+                    <span className="access-badge" data-access={selected.access}>
+                      {selected.access}
+                    </span>
+                  </div>
                 </header>
                 <div className="section-body field-form">
                   <p className="muted">{selected.description}</p>
-                  <label className="field">
-                    Arguments (JSON)
-                    <Textarea
-                      className="mono-textarea"
-                      rows={6}
-                      value={argsText}
-                      onChange={(e) => setArgsText(e.currentTarget.value)}
-                    />
-                  </label>
+                  {hasSchemaForm && inputMode === "form" ? (
+                    <div className="skill-schema-grid">
+                      {props.map(([key, prop]) => {
+                        const t = primarySchemaType(prop)
+                        const isReq = required.has(key)
+                        const val = formDraft[key]
+                        const isWide = t === "array" || t === "object"
+
+                        if (t === "boolean") {
+                          return (
+                            <Label className="check-field" key={key}>
+                              <Checkbox
+                                checked={val === true}
+                                onCheckedChange={(checked) =>
+                                  setFormDraft((prev) => ({ ...prev, [key]: checked === true }))
+                                }
+                              />
+                              <span>
+                                {key}
+                                {prop.description && <span className="field-hint"> · {prop.description}</span>}
+                              </span>
+                            </Label>
+                          )
+                        }
+
+                        return (
+                          <div className="field" key={key} data-wide={isWide ? "true" : undefined}>
+                            <Label htmlFor={`skill-arg-${key}`}>
+                              {key}
+                              {isReq ? " *" : ""}
+                            </Label>
+                            {prop.enum && prop.enum.length > 0 ? (
+                              <NativeSelect
+                                id={`skill-arg-${key}`}
+                                value={String(val ?? "")}
+                                onChange={(e) =>
+                                  setFormDraft((prev) => ({ ...prev, [key]: e.currentTarget.value }))
+                                }
+                              >
+                                {(!isReq || String(val ?? "") === "") && (
+                                  <NativeSelectOption value="">
+                                    {isReq ? `Select ${key}` : "Default"}
+                                  </NativeSelectOption>
+                                )}
+                                {prop.enum.map((opt) => (
+                                  <NativeSelectOption key={String(opt)} value={String(opt)}>
+                                    {String(opt)}
+                                  </NativeSelectOption>
+                                ))}
+                              </NativeSelect>
+                            ) : (
+                              <Input
+                                id={`skill-arg-${key}`}
+                                className={isWide ? "mono-textarea" : undefined}
+                                type={t === "number" || t === "integer" ? "number" : "text"}
+                                step={t === "integer" ? 1 : t === "number" ? "any" : undefined}
+                                min={prop.minimum}
+                                max={prop.maximum}
+                                placeholder={
+                                  prop.default !== undefined
+                                    ? String(typeof prop.default === "object" ? JSON.stringify(prop.default) : prop.default)
+                                    : isWide
+                                      ? t === "array"
+                                        ? "[...]"
+                                        : "{...}"
+                                      : undefined
+                                }
+                                value={String(val ?? "")}
+                                onChange={(e) =>
+                                  setFormDraft((prev) => ({ ...prev, [key]: e.currentTarget.value }))
+                                }
+                              />
+                            )}
+                            {prop.description && <span className="field-hint">{prop.description}</span>}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <label className="field">
+                      Arguments (JSON)
+                      <Textarea
+                        className="mono-textarea"
+                        rows={6}
+                        value={argsText}
+                        onChange={(e) => setArgsText(e.currentTarget.value)}
+                      />
+                    </label>
+                  )}
                   <div className="workflow-actions">
                     <Button
                       size="sm"
@@ -248,7 +517,7 @@ export default function Skills({
                       variant="ghost"
                       size="sm"
                       disabled={command.pending}
-                      onClick={() => selectSkill(selected)}
+                      onClick={() => applySkillDefaults(selected)}
                     >
                       <RefreshCw size={14} />Reset defaults
                     </Button>
@@ -259,20 +528,24 @@ export default function Skills({
             )}
 
             {lastResult && (
-              <section className="workspace-section" aria-label="Last response">
+              <section className="workspace-section panel-card" aria-label="Last response">
                 <header className="section-heading">
                   <h2>Last response</h2>
                 </header>
-                <pre className="log-view">{lastResult}</pre>
+                <div className="section-body">
+                  <pre className="log-view">{lastResult}</pre>
+                </div>
               </section>
             )}
 
             {state && (
-              <section className="workspace-section" aria-label="Live skill state">
+              <section className="workspace-section panel-card" aria-label="Live skill state">
                 <header className="section-heading">
                   <h2>Live robot state</h2>
                 </header>
-                <pre className="log-view">{JSON.stringify(state, null, 2)}</pre>
+                <div className="section-body">
+                  <pre className="log-view">{JSON.stringify(state, null, 2)}</pre>
+                </div>
               </section>
             )}
           </div>

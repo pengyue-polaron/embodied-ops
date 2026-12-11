@@ -120,7 +120,7 @@ export function Operations({
   return (
     <div className="operations-grid">
       <div className="workspace-column">
-        <section className="workspace-section" aria-label="Workflows">
+        <section className="workspace-section panel-card" aria-label="Workflows">
           <header className="section-heading">
             <h2>Workflows</h2>
           </header>
@@ -174,7 +174,7 @@ export function Operations({
           </div>
         </section>
         {catalog && catalog.camera_controls.length > 0 && (
-          <section className="workspace-section" aria-label="Cameras">
+          <section className="workspace-section panel-card" aria-label="Cameras">
             <header className="section-heading">
               <h2>Cameras</h2>
             </header>
@@ -226,7 +226,7 @@ export function Operations({
           </details>
         )}
       </div>
-      <section className="workspace-section activity" aria-label="Activity">
+      <section className="workspace-section activity panel-card" aria-label="Activity">
         <header className="section-heading">
           <h2>Activity</h2>
           <Status

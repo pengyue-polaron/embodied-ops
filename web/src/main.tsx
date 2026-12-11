@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client"
 import { Login } from "@/components/account"
 import { WorkspaceLoading } from "@/components/feedback"
 import type { WorkspaceCapabilities } from "@/lib/contracts"
+import { initTheme } from "@/lib/theme"
 import "./theme.css"
+
+initTheme()
 
 const Workspace = lazy(() => import("./app"))
 

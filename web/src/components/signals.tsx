@@ -5,6 +5,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { json } from "@/lib/api"
 import type { BimanualSignalSample, SignalSample, SignalWindow, Telemetry } from "@/lib/contracts"
 import { paint, signalColor, type Series } from "@/lib/plot"
+import { useTheme } from "@/lib/theme"
 
 const emptyWindow: SignalWindow = { joints: [], latest: 0, oldest: 0, samples: [] }
 
@@ -119,7 +120,7 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
   return (
     <div className="signals-grid">
       <div className="workspace-column">
-        <section className="workspace-section" aria-label="Joint position">
+        <section className="workspace-section panel-card" aria-label="Joint position">
           <header className="section-heading">
             <h2>
               Joint position <span className="unit">{unitJoint}</span>
@@ -170,7 +171,7 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
             />
           </div>
         </section>
-        <section className="workspace-section" aria-label="Gripper stroke">
+        <section className="workspace-section panel-card" aria-label="Gripper stroke">
           <header className="section-heading">
             <h2>
               Gripper <span className="unit">{unitGripper}</span>
@@ -191,7 +192,7 @@ export default function Signals({ telemetry, active }: { telemetry: Telemetry | 
           </div>
         </section>
         {telemetry?.leader_positions !== undefined && (
-          <section className="workspace-section" aria-label="Leader positions">
+          <section className="workspace-section panel-card" aria-label="Leader positions">
             <header className="section-heading">
               <h2>SO Leader</h2>
             </header>
@@ -270,21 +271,19 @@ function Plot({
   series: Series[]
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const { theme } = useTheme()
   const available = series.some(({ values }) => values.some(Number.isFinite))
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
-    const observer = new ResizeObserver(() => paint(canvas, samples, series))
-    const theme = window.matchMedia("(prefers-color-scheme: dark)")
     const redraw = () => paint(canvas, samples, series)
+    const observer = new ResizeObserver(redraw)
     observer.observe(canvas)
-    theme.addEventListener("change", redraw)
     redraw()
     return () => {
       observer.disconnect()
-      theme.removeEventListener("change", redraw)
     }
-  }, [samples, series])
+  }, [samples, series, theme])
   return (
     <div className="chart">
       <canvas ref={ref} role="img" aria-label={label} />
@@ -302,7 +301,7 @@ function Logs({ telemetry }: { telemetry: Telemetry | null }) {
     : []
   return (
     <div className="workspace-column">
-      <section className="workspace-section" aria-label="Raw telemetry">
+      <section className="workspace-section panel-card" aria-label="Raw telemetry">
         <header className="section-heading">
           <h2>Raw telemetry</h2>
           <NativeSelect
@@ -322,7 +321,7 @@ function Logs({ telemetry }: { telemetry: Telemetry | null }) {
         </pre>
       </section>
       {hasRosLogs && (
-        <section className="workspace-section" aria-label="ROS logs">
+        <section className="workspace-section panel-card" aria-label="ROS logs">
           <header className="section-heading">
             <h2>Runtime logs</h2>
             <NativeSelect

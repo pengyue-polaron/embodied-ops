@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { AlertTriangle, Maximize, Minimize, Video, VideoOff, X } from "lucide-react"
+import { AlertTriangle, Maximize, Minimize, Pin, PinOff, Video, VideoOff, X } from "lucide-react"
 import { Collection } from "@/components/collection"
 import { FormMessage, Status, type Confirm, type Tone } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
@@ -23,6 +23,8 @@ export function Overview({
   registry,
   confirm,
   openOperations,
+  onStartCameras,
+  cameraMessage,
 }: {
   capabilities: WorkspaceCapabilities
   telemetry: Telemetry | null
@@ -30,6 +32,8 @@ export function Overview({
   registry: ReturnType<typeof useCatalog>
   confirm: Confirm
   openOperations: () => void
+  onStartCameras?: () => void
+  cameraMessage?: { text: string; error?: boolean }
 }) {
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const features = new Set(capabilities.features ?? [])
@@ -41,31 +45,13 @@ export function Overview({
       : Object.keys(telemetry?.cameras ?? {}).map((id) => ({ id, label: id }))
   const workflowStatus = normalizeWorkflow(telemetry?.workflow)
   const controlEnabled = telemetry?.control_enabled ?? capabilities.control_enabled ?? true
-
-  const cameraCommand = useCommand()
-  const [cameraSubmitted, setCameraSubmitted] = useState("")
-  const startCameraAction = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
   const wf = workflowStatus?.available ? workflowStatus : null
-  const runKey = wf ? `${wf.run_id}:${wf.revision}` : ""
-  const canStartCameras =
-    controlEnabled === true &&
-    !!startCameraAction &&
-    !!wf &&
-    !wf.active &&
-    !cameraCommand.pending &&
-    runKey !== cameraSubmitted
   const cameraUpdating = wf?.active && wf.workflow === "camera"
   const deviceFailure = wf?.state === "failed" && ["driver", "camera"].includes(wf.workflow)
 
-  function triggerStartCameras() {
-    if (!canStartCameras || !startCameraAction) return
-    void cameraCommand.run(async () => {
-      await json("/api/start", {
-        values: { workflow: startCameraAction.workflow, values: startCameraAction.values },
-      })
-      setCameraSubmitted(runKey)
-    })
-  }
+  const diagnostics = telemetry?.diagnostics ?? []
+  const diagErrors = diagnostics.filter((d) => d.level >= 2).length
+  const diagWarnings = diagnostics.filter((d) => d.level === 1).length
 
   return (
     <div className="collection-page">
@@ -83,52 +69,124 @@ export function Overview({
         )}
         <div className="capture-preview">
           {cameraList.length > 0 && (
-            <section aria-label="Camera views">
-              {(cameraUpdating || deviceFailure) && (
-                <div className="device-actions">
-                  {cameraUpdating && <Status role="status">Starting cameras…</Status>}
-                  {deviceFailure && (
-                    <Button variant="ghost" className="danger" size="sm" onClick={openOperations}>
-                      View device error
-                    </Button>
-                  )}
-                </div>
-              )}
-              <div className="camera-previews" data-count={cameraList.length}>
-                {cameraList.map((cam) => {
-                  const entry = telemetry?.cameras?.[cam.id]
-                  const healthObj = typeof entry === "object" && entry !== null ? entry : undefined
-                  return (
-                    <Camera
-                      key={cam.id}
-                      name={cam.id}
-                      title={cam.label}
-                      live={isCameraLive(entry)}
-                      online={isCameraOnline(entry, telemetry?.devices?.[cam.id])}
-                      meta={healthObj}
-                      active={active}
-                      onStartCameras={canStartCameras ? triggerStartCameras : undefined}
-                    />
-                  )
-                })}
-              </div>
-              <FormMessage message={cameraCommand.message} />
-            </section>
+            <CameraGrid
+              cameras={cameraList}
+              telemetry={telemetry}
+              active={active}
+              cameraUpdating={cameraUpdating}
+              deviceFailure={deviceFailure}
+              onStartCameras={onStartCameras}
+              openOperations={openOperations}
+              cameraMessage={cameraMessage}
+            />
           )}
-          <details
-            className="preview-diagnostics"
-            onToggle={(event) => setShowDiagnostics(event.currentTarget.open)}
-          >
-            <summary>Diagnostics</summary>
-            {showDiagnostics && (
-              <section className="workspace-section inspector" aria-label="Device diagnostics">
-                <Diagnostics items={telemetry?.diagnostics ?? []} />
-              </section>
-            )}
-          </details>
+          {diagnostics.length > 0 && (
+            <details
+              className="preview-diagnostics"
+              onToggle={(event) => setShowDiagnostics(event.currentTarget.open)}
+            >
+              <summary>
+                <span className="diagnostics-summary">
+                  <span>Diagnostics</span>
+                  {diagErrors > 0 ? (
+                    <Status tone="error">{diagErrors} error{diagErrors > 1 ? "s" : ""}</Status>
+                  ) : diagWarnings > 0 ? (
+                    <Status tone="warning">{diagWarnings} warning{diagWarnings > 1 ? "s" : ""}</Status>
+                  ) : (
+                    <span className="meta-pill">{diagnostics.length} OK</span>
+                  )}
+                </span>
+              </summary>
+              {showDiagnostics && (
+                <section className="workspace-section inspector panel-card" aria-label="Device diagnostics">
+                  <Diagnostics items={diagnostics} />
+                </section>
+              )}
+            </details>
+          )}
         </div>
       </div>
     </div>
+  )
+}
+
+export function CameraGrid({
+  cameras,
+  telemetry,
+  active,
+  cameraUpdating = false,
+  deviceFailure = false,
+  onStartCameras,
+  openOperations,
+  cameraMessage,
+}: {
+  cameras: CameraDescriptor[]
+  telemetry: Telemetry | null
+  active: boolean
+  cameraUpdating?: boolean
+  deviceFailure?: boolean
+  onStartCameras?: () => void
+  openOperations?: () => void
+  cameraMessage?: { text: string; error?: boolean }
+}) {
+  const [pinnedId, setPinnedId] = useState<string | null>(null)
+  const allowSpotlight = cameras.length >= 3
+  const effectivePin = allowSpotlight && pinnedId && cameras.some((c) => c.id === pinnedId) ? pinnedId : null
+
+  const anyOffline = cameras.some((cam) => !isCameraLive(telemetry?.cameras?.[cam.id]))
+  const showToolbar = cameraUpdating || deviceFailure || (anyOffline && !!onStartCameras)
+
+  function renderCamera(cam: CameraDescriptor) {
+    const entry = telemetry?.cameras?.[cam.id]
+    const healthObj = typeof entry === "object" && entry !== null ? entry : undefined
+    const isPinned = effectivePin === cam.id
+    return (
+      <Camera
+        key={cam.id}
+        name={cam.id}
+        title={cam.label}
+        live={isCameraLive(entry)}
+        online={isCameraOnline(entry, telemetry?.devices?.[cam.id])}
+        meta={healthObj}
+        active={active}
+        pinned={allowSpotlight ? isPinned : undefined}
+        onTogglePin={allowSpotlight ? () => setPinnedId(isPinned ? null : cam.id) : undefined}
+      />
+    )
+  }
+
+  return (
+    <section aria-label="Camera views">
+      {showToolbar && (
+        <div className="cameras-toolbar">
+          <span className="cameras-toolbar-label">
+            Cameras ({cameras.filter((c) => isCameraLive(telemetry?.cameras?.[c.id])).length}/{cameras.length} live)
+          </span>
+          <div className="row">
+            {cameraUpdating && <Status role="status">Starting cameras…</Status>}
+            {deviceFailure && openOperations && (
+              <Button variant="ghost" className="danger" size="sm" onClick={openOperations}>
+                View device error
+              </Button>
+            )}
+            {anyOffline && onStartCameras && !cameraUpdating && (
+              <Button variant="secondary" size="sm" onClick={onStartCameras}>
+                <Video size={13} />Start cameras
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      <div
+        className="camera-previews"
+        data-count={cameras.length}
+        data-multi={cameras.length >= 5 ? "true" : undefined}
+        data-spotlight={effectivePin ? "true" : undefined}
+      >
+        {cameras.map(renderCamera)}
+      </div>
+      <FormMessage message={cameraMessage} />
+    </section>
   )
 }
 
@@ -164,7 +222,8 @@ export function Camera({
   online,
   meta,
   active,
-  onStartCameras,
+  pinned,
+  onTogglePin,
 }: {
   name: string
   title?: string
@@ -172,7 +231,8 @@ export function Camera({
   online?: boolean | null
   meta?: CameraHealthEntry
   active: boolean
-  onStartCameras?: () => void
+  pinned?: boolean
+  onTogglePin?: () => void
 }) {
   const heading = title || name
   const section = useRef<HTMLElement>(null)
@@ -213,7 +273,12 @@ export function Camera({
       : null
 
   return (
-    <section className="workspace-section camera" ref={section} aria-label={heading}>
+    <section
+      className="workspace-section camera"
+      data-pinned={pinned ? "true" : undefined}
+      ref={section}
+      aria-label={heading}
+    >
       <header className="section-heading">
         <h2>{heading}</h2>
         <div className="row">
@@ -224,6 +289,17 @@ export function Camera({
           >
             {live && !streamError ? "Live" : online ? "Connected" : online === false ? "No signal" : "Offline"}
           </Status>
+          {onTogglePin && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={pinned ? `Unpin ${heading}` : `Spotlight ${heading}`}
+              title={pinned ? "Exit spotlight" : "Spotlight camera"}
+              onClick={onTogglePin}
+            >
+              {pinned ? <PinOff size={14} /> : <Pin size={14} />}
+            </Button>
+          )}
           {document.fullscreenEnabled && (
             <Button
               variant="ghost"
@@ -249,11 +325,6 @@ export function Camera({
           <div className="camera-empty">
             <VideoOff aria-hidden="true" size={18} />
             <span>{stream && streamError ? "Reconnecting…" : "Camera offline"}</span>
-            {onStartCameras && !stream && (
-              <Button variant="secondary" size="sm" onClick={onStartCameras}>
-                <Video size={13} />Start cameras
-              </Button>
-            )}
           </div>
         )}
       </div>

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
-import { Square } from "lucide-react"
+import { Moon, Square, Sun } from "lucide-react"
 import { PasswordSettings } from "@/components/account"
 import { Status, useConfirm, WorkspaceLoading } from "@/components/feedback"
 import { Overview } from "@/components/overview"
@@ -15,6 +15,7 @@ import {
   type Telemetry,
   type WorkspaceCapabilities,
 } from "@/lib/contracts"
+import { useTheme } from "@/lib/theme"
 
 const Twin3D = lazy(() => import("@/components/twin-3d"))
 const Skills = lazy(() => import("@/components/skills"))
@@ -32,8 +33,8 @@ function resolveInitialTab(defaultTab?: string): string {
 
 function shortGroupLabel(label: string): string {
   const lower = label.toLowerCase()
-  if (lower.includes("left")) return "L"
-  if (lower.includes("right")) return "R"
+  if (lower.includes("left")) return "Left"
+  if (lower.includes("right")) return "Right"
   if (lower.includes("leader")) return "Leader"
   if (lower.includes("follower")) return "A1"
   if (lower.includes("skill")) return "Skill"
@@ -184,7 +185,10 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
   const { value: telemetry, error } = usePoll<Telemetry>("/api/state", 500)
   const registry = useCatalog(hasOperations || features.has("collection") || hasInference)
   const { confirm, dialog } = useConfirm()
+  const { theme, toggleTheme } = useTheme()
   const stopCmd = useCommand()
+  const cameraCmd = useCommand()
+  const [cameraSubmitted, setCameraSubmitted] = useState("")
   const initialTab = resolveInitialTab(capabilities.default_tab)
   const [tab, setTab] = useState(initialTab)
   const [visited, setVisited] = useState(new Set([initialTab]))
@@ -192,6 +196,35 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
   const wf = normalizeWorkflow(telemetry?.workflow)
   const activeRun = wf?.available && wf.active ? wf : null
   const controlEnabled = telemetry?.control_enabled ?? capabilities.control_enabled ?? true
+  const startCameraAction = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
+  const wfAvail = wf?.available ? wf : null
+  const runKey = wfAvail ? `${wfAvail.run_id}:${wfAvail.revision}` : ""
+  const canStartCameras =
+    controlEnabled === true &&
+    !!startCameraAction &&
+    !!wfAvail &&
+    !wfAvail.active &&
+    !cameraCmd.pending &&
+    runKey !== cameraSubmitted
+
+  function triggerStartCameras() {
+    if (!canStartCameras || !startCameraAction) return
+    void cameraCmd.run(async () => {
+      if (
+        startCameraAction.confirm &&
+        !(await confirm({
+          title: startCameraAction.label || "Start cameras",
+          description: startCameraAction.confirm,
+          action: startCameraAction.label || "Start cameras",
+        }))
+      )
+        return
+      await json("/api/start", {
+        values: { workflow: startCameraAction.workflow, values: startCameraAction.values },
+      })
+      setCameraSubmitted(runKey)
+    })
+  }
 
   function navigate(next: string) {
     setTab(next)
@@ -265,6 +298,15 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
               error={error}
               pollDevices={hasDevicesEndpoint}
             />
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
+              onClick={toggleTheme}
+            >
+              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
             {capabilities.auth_enabled && (
               <>
                 <PasswordSettings />
@@ -285,6 +327,8 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
             registry={registry}
             confirm={confirm}
             openOperations={() => navigate("operations")}
+            onStartCameras={canStartCameras ? triggerStartCameras : undefined}
+            cameraMessage={cameraCmd.message}
           />
         </TabsContent>
         <Suspense fallback={<WorkspaceLoading pane />}>
@@ -296,6 +340,8 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
                 active={tab === "view3d"}
                 confirm={confirm}
                 openOperations={() => navigate("operations")}
+                onStartCameras={canStartCameras ? triggerStartCameras : undefined}
+                cameraMessage={cameraCmd.message}
               />
             </TabsContent>
           )}
@@ -307,6 +353,8 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
                 telemetry={telemetry}
                 confirm={confirm}
                 registry={registry}
+                onStartCameras={canStartCameras ? triggerStartCameras : undefined}
+                cameraMessage={cameraCmd.message}
               />
             </TabsContent>
           )}
@@ -318,6 +366,8 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
                 active={tab === "skills"}
                 confirm={confirm}
                 openOperations={() => navigate("operations")}
+                onStartCameras={canStartCameras ? triggerStartCameras : undefined}
+                cameraMessage={cameraCmd.message}
               />
             </TabsContent>
           )}

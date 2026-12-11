@@ -3,13 +3,14 @@ import * as THREE from "three"
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js"
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js"
-import { ArrowRight, Crosshair, Move3d, Play, RotateCcw, Video } from "lucide-react"
+import { ArrowRight, Crosshair, Maximize, Minimize, Move3d, Play, RotateCcw, Video, X } from "lucide-react"
 import { CameraPipStrip } from "@/components/camera-pip"
 import { FormMessage, Status, type Confirm } from "@/components/feedback"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { json, useCommand } from "@/lib/api"
 import type { Telemetry, TwinArmState, TwinState, WorkspaceCapabilities } from "@/lib/contracts"
+import { useTheme, type ResolvedTheme } from "@/lib/theme"
 
 type ClearanceInfo = {
   collision: boolean
@@ -48,13 +49,18 @@ export default function Twin3D({
   active,
   confirm,
   openOperations,
+  onStartCameras,
+  cameraMessage,
 }: {
   capabilities: WorkspaceCapabilities
   telemetry: Telemetry | null
   active: boolean
   confirm: Confirm
   openOperations?: () => void
+  onStartCameras?: () => void
+  cameraMessage?: { text: string; error?: boolean }
 }) {
+  const { theme } = useTheme()
   const twin: TwinState | undefined = telemetry?.twin
   const arms: Record<string, TwinArmState> = twin?.arms ?? {}
   const armIds = Object.keys(arms)
@@ -64,24 +70,35 @@ export default function Twin3D({
 
   const [previewPoses, setPreviewPoses] = useState<Record<string, number[]> | null>(null)
   const [previewQ, setPreviewQ] = useState<number[] | null>(null)
+  const [previewTcp, setPreviewTcp] = useState<number[] | null>(null)
+  const [previewClearance, setPreviewClearance] = useState<ClearanceInfo | null>(null)
+  const [previewCheckPending, setPreviewCheckPending] = useState(false)
+  const [previewChecked, setPreviewChecked] = useState(false)
   const [ikInfo, setIkInfo] = useState<IkResult | null>(null)
   const [targetXYZ, setTargetXYZ] = useState<[string, string, string]>(["0.35", "0.00", "0.35"])
   const [initializedFor, setInitializedFor] = useState("")
   const [gizmoEnabled, setGizmoEnabled] = useState(true)
   const [showCameras, setShowCameras] = useState(false)
+  const [full, setFull] = useState(false)
   const [cameraPreset, setCameraPreset] = useState<{ preset: CameraPreset; seq: number }>({
     preset: "iso",
     seq: 0,
   })
+  const viewportWrapRef = useRef<HTMLDivElement>(null)
   const command = useCommand()
 
-  // Latest seed/arm refs so Gizmo drags solve smoothly without stale closures
+  // Latest seed/arm refs and epoch guard so async IK/FK never stomp a reset or arm switch
   const armIdRef = useRef(armId)
   armIdRef.current = armId
   const seedQRef = useRef<number[] | undefined>(previewQ ?? activeArm?.q_rad)
   seedQRef.current = previewQ ?? activeArm?.q_rad
+  const poseEpochRef = useRef(0)
+
   const dragInFlightRef = useRef(false)
-  const pendingDragTargetRef = useRef<[number, number, number] | null>(null)
+  const pendingDragTargetRef = useRef<{ pos: [number, number, number]; armId: string; epoch: number } | null>(null)
+
+  const fkInFlightRef = useRef(false)
+  const pendingFkRef = useRef<{ armId: string; armMap: Record<string, number[]>; epoch: number } | null>(null)
 
   useEffect(() => {
     if (!activeArm || initializedFor === armId) return
@@ -93,10 +110,36 @@ export default function Twin3D({
     setInitializedFor(armId)
   }, [activeArm, armId, initializedFor])
 
+  useEffect(() => {
+    function onFsChange() {
+      setFull(document.fullscreenElement === viewportWrapRef.current)
+    }
+    document.addEventListener("fullscreenchange", onFsChange)
+    return () => document.removeEventListener("fullscreenchange", onFsChange)
+  }, [])
+
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement === viewportWrapRef.current) await document.exitFullscreen()
+      else await viewportWrapRef.current?.requestFullscreen()
+    } catch {
+      setFull(document.fullscreenElement === viewportWrapRef.current)
+    }
+  }
+
   const activePoses = previewPoses ?? twin?.link_poses ?? null
   const skillOnline = telemetry?.skill_server?.online === true
   const transforms = telemetry?.transforms ?? []
-  const displayTcp = ikInfo?.tcp.position ?? activeArm?.tcp.position ?? null
+  const displayTcp = ikInfo?.tcp.position ?? previewTcp ?? activeArm?.tcp.position ?? null
+
+  const deltaMm = (() => {
+    if (!previewPoses || !displayTcp || !activeArm?.tcp.position) return null
+    const live = activeArm.tcp.position
+    const dx = displayTcp[0] - live[0]
+    const dy = displayTcp[1] - live[1]
+    const dz = displayTcp[2] - live[2]
+    return Math.hypot(dx, dy, dz) * 1000
+  })()
 
   const gizmoTarget: [number, number, number] | null = (() => {
     const parsed = targetXYZ.map(Number)
@@ -106,11 +149,22 @@ export default function Twin3D({
     return displayTcp ? [displayTcp[0], displayTcp[1], displayTcp[2]] : null
   })()
 
-  function switchArm(next: string) {
-    setSelectedArm(next)
+  function clearPreviewState() {
+    poseEpochRef.current += 1
+    pendingDragTargetRef.current = null
+    pendingFkRef.current = null
     setPreviewPoses(null)
     setPreviewQ(null)
+    setPreviewTcp(null)
+    setPreviewClearance(null)
+    setPreviewCheckPending(false)
+    setPreviewChecked(false)
     setIkInfo(null)
+  }
+
+  function switchArm(next: string) {
+    clearPreviewState()
+    setSelectedArm(next)
     const nextArm = arms[next]
     if (nextArm) {
       setTargetXYZ([
@@ -123,9 +177,7 @@ export default function Twin3D({
   }
 
   function syncFromLive() {
-    setPreviewPoses(null)
-    setPreviewQ(null)
-    setIkInfo(null)
+    clearPreviewState()
     if (activeArm) {
       setTargetXYZ([
         activeArm.tcp.position[0].toFixed(3),
@@ -136,7 +188,7 @@ export default function Twin3D({
   }
 
   function nudge(axis: 0 | 1 | 2, deltaM: number) {
-    const base = ikInfo?.tcp.position ?? activeArm?.tcp.position
+    const base = ikInfo?.tcp.position ?? previewTcp ?? activeArm?.tcp.position
     if (!base) return
     const next: [number, number, number] = [base[0], base[1], base[2]]
     next[axis] = Number((next[axis] + deltaM).toFixed(4))
@@ -150,84 +202,141 @@ export default function Twin3D({
       posOverride ??
       (targetXYZ.map((v) => Number(v)) as [number, number, number])
     if (pos.some((v) => !Number.isFinite(v))) return
-    await command.run(async () => {
-      const res = await json<IkResult>("/api/ik/solve", {
-        values: {
-          arm: armId,
-          position: pos,
-          seed_q_rad: previewQ ?? activeArm?.q_rad,
-        },
+    const epoch = poseEpochRef.current
+    setPreviewCheckPending(true)
+    setPreviewChecked(false)
+    try {
+      await command.run(async () => {
+        const res = await json<IkResult>("/api/ik/solve", {
+          values: {
+            arm: armId,
+            position: pos,
+            seed_q_rad: previewQ ?? activeArm?.q_rad,
+          },
+        })
+        if (epoch !== poseEpochRef.current) return
+        setIkInfo(res)
+        setPreviewQ(res.q_rad)
+        setPreviewTcp(res.tcp.position)
+        setPreviewClearance(res.clearance ?? null)
+        setPreviewChecked(res.ok && res.clearance?.collision !== true)
+        if (res.link_poses) setPreviewPoses(res.link_poses)
       })
-      setIkInfo(res)
-      setPreviewQ(res.q_rad)
-      if (res.link_poses) setPreviewPoses(res.link_poses)
-    })
+    } finally {
+      if (epoch === poseEpochRef.current) setPreviewCheckPending(false)
+    }
   }
 
-  const flushDragIk = useCallback(async (pos: [number, number, number]) => {
-    const currentArm = armIdRef.current
-    if (!currentArm) return
-    if (dragInFlightRef.current) {
-      pendingDragTargetRef.current = pos
-      return
-    }
-    dragInFlightRef.current = true
-    try {
-      const res = await json<IkResult>("/api/ik/solve", {
-        values: {
-          arm: currentArm,
-          position: pos,
-          seed_q_rad: seedQRef.current,
-        },
-      })
-      setIkInfo(res)
-      setPreviewQ(res.q_rad)
-      if (res.link_poses) setPreviewPoses(res.link_poses)
-    } catch {
-      // Keep drag smooth even when cursor briefly exits reachable workspace.
-    } finally {
-      dragInFlightRef.current = false
-      const queued = pendingDragTargetRef.current
-      if (queued) {
-        pendingDragTargetRef.current = null
-        void flushDragIk(queued)
+  const flushDragIk = useCallback(
+    async (req: { pos: [number, number, number]; armId: string; epoch: number }) => {
+      if (!req.armId) return
+      if (dragInFlightRef.current) {
+        pendingDragTargetRef.current = req
+        return
       }
-    }
-  }, [])
+      dragInFlightRef.current = true
+      setPreviewCheckPending(true)
+      setPreviewChecked(false)
+      try {
+        const res = await json<IkResult>("/api/ik/solve", {
+          values: {
+            arm: req.armId,
+            position: req.pos,
+            seed_q_rad: seedQRef.current,
+          },
+        })
+        if (req.epoch === poseEpochRef.current && req.armId === armIdRef.current) {
+          setIkInfo(res)
+          setPreviewQ(res.q_rad)
+          setPreviewTcp(res.tcp.position)
+          setPreviewClearance(res.clearance ?? null)
+          setPreviewChecked(res.ok && res.clearance?.collision !== true)
+          if (res.link_poses) setPreviewPoses(res.link_poses)
+        }
+      } catch {
+        // Keep drag smooth even when cursor briefly exits reachable workspace.
+      } finally {
+        dragInFlightRef.current = false
+        const queued = pendingDragTargetRef.current
+        if (queued && queued.epoch === poseEpochRef.current) {
+          pendingDragTargetRef.current = null
+          void flushDragIk(queued)
+        } else {
+          pendingDragTargetRef.current = null
+          if (!fkInFlightRef.current) setPreviewCheckPending(false)
+        }
+      }
+    },
+    [],
+  )
 
   const handleGizmoMove = useCallback(
     (pos: [number, number, number]) => {
+      const currentArm = armIdRef.current
+      if (!currentArm) return
       setTargetXYZ([pos[0].toFixed(3), pos[1].toFixed(3), pos[2].toFixed(3)])
-      void flushDragIk(pos)
+      void flushDragIk({ pos, armId: currentArm, epoch: poseEpochRef.current })
     },
     [flushDragIk],
   )
 
-  async function jogJoint(index: number, deg: number) {
+  const flushFk = useCallback(
+    async (req: { armId: string; armMap: Record<string, number[]>; epoch: number }) => {
+      if (fkInFlightRef.current) {
+        pendingFkRef.current = req
+        return
+      }
+      fkInFlightRef.current = true
+      setPreviewCheckPending(true)
+      setPreviewChecked(false)
+      try {
+        const res = await json<FkResult>("/api/fk/check", {
+          values: { arms: req.armMap },
+        })
+        if (req.epoch === poseEpochRef.current && req.armId === armIdRef.current) {
+          if (res.link_poses) setPreviewPoses(res.link_poses)
+          setPreviewClearance(res.clearance ?? null)
+          setPreviewChecked(res.ok && res.clearance?.collision !== true)
+          const tcp = res.arms?.[req.armId]?.tcp
+          if (tcp) {
+            setPreviewTcp(tcp.position)
+            setTargetXYZ([
+              tcp.position[0].toFixed(3),
+              tcp.position[1].toFixed(3),
+              tcp.position[2].toFixed(3),
+            ])
+          }
+        }
+      } catch {
+        // Keep interactive slider responsive even if a single FK check fails.
+      } finally {
+        fkInFlightRef.current = false
+        const queued = pendingFkRef.current
+        if (queued && queued.epoch === poseEpochRef.current) {
+          pendingFkRef.current = null
+          void flushFk(queued)
+        } else {
+          pendingFkRef.current = null
+          if (!dragInFlightRef.current) setPreviewCheckPending(false)
+        }
+      }
+    },
+    [],
+  )
+
+  function jogJoint(index: number, deg: number) {
     if (!activeArm || !armId) return
     const baseQ = [...(previewQ ?? activeArm.q_rad)]
     baseQ[index] = degToRad(deg)
     setPreviewQ(baseQ)
+    setPreviewChecked(false)
+    setPreviewCheckPending(true)
+    setIkInfo(null)
     const armMap: Record<string, number[]> = {}
     for (const [id, state] of Object.entries(arms)) {
       armMap[id] = id === armId ? baseQ : state.q_rad
     }
-    try {
-      const res = await json<FkResult>("/api/fk/check", {
-        values: { arms: armMap },
-      })
-      if (res.link_poses) setPreviewPoses(res.link_poses)
-      const tcp = res.arms?.[armId]?.tcp
-      if (tcp) {
-        setTargetXYZ([
-          tcp.position[0].toFixed(3),
-          tcp.position[1].toFixed(3),
-          tcp.position[2].toFixed(3),
-        ])
-      }
-    } catch {
-      // Keep interactive slider responsive even if a single FK check fails.
-    }
+    void flushFk({ armId, armMap, epoch: poseEpochRef.current })
   }
 
   function executePreview() {
@@ -252,9 +361,7 @@ export default function Twin3D({
         values: { skill: skillName, arguments: args },
         timeoutMs: 25000,
       })
-      setPreviewPoses(null)
-      setPreviewQ(null)
-      setIkInfo(null)
+      clearPreviewState()
     })
   }
 
@@ -272,7 +379,7 @@ export default function Twin3D({
   return (
     <div className="twin-grid">
       <div className="twin-viewport-card">
-        <div className="twin-canvas-wrap">
+        <div className="twin-canvas-wrap" ref={viewportWrapRef}>
           <div className="twin-hud-left">
             <div className="hud-pill">
               <Status
@@ -286,12 +393,26 @@ export default function Twin3D({
                         : "neutral"
                 }
               >
-                {previewPoses ? "Preview" : twin?.pose_source ?? "idle"}
+                {previewPoses
+                  ? deltaMm != null
+                    ? `Preview · Δ${deltaMm.toFixed(0)} mm`
+                    : "Preview"
+                  : twin?.pose_source ?? "idle"}
               </Status>
               {displayTcp && (
                 <code>
                   {displayTcp[0].toFixed(3)}, {displayTcp[1].toFixed(3)}, {displayTcp[2].toFixed(3)} m
                 </code>
+              )}
+              {previewPoses && (
+                <button
+                  type="button"
+                  className="hud-exit-btn"
+                  title="Discard preview and return to live robot pose"
+                  onClick={syncFromLive}
+                >
+                  <X size={11} />Exit
+                </button>
               )}
             </div>
             {twin?.available && hasClearance && (
@@ -328,7 +449,7 @@ export default function Twin3D({
               >
                 <Move3d size={12} />Gizmo
               </button>
-              {hasCameras && (
+              {hasCameras && !full && (
                 <button
                   type="button"
                   className="hud-btn"
@@ -347,6 +468,17 @@ export default function Twin3D({
               >
                 <RotateCcw size={12} />Sync
               </button>
+              {document.fullscreenEnabled && (
+                <button
+                  type="button"
+                  className="hud-btn"
+                  aria-label={full ? "Exit full screen" : "Full screen 3D view"}
+                  title={full ? "Exit full screen" : "Full screen"}
+                  onClick={() => void toggleFullscreen()}
+                >
+                  {full ? <Minimize size={12} /> : <Maximize size={12} />}
+                </button>
+              )}
             </div>
           </div>
 
@@ -354,6 +486,7 @@ export default function Twin3D({
             assetUrl={capabilities.model_asset_url || ""}
             linkPoses={activePoses}
             active={active}
+            theme={theme}
             cameraPosition={twin?.camera_position}
             cameraTarget={twin?.camera_target}
             cameraPreset={cameraPreset}
@@ -363,11 +496,13 @@ export default function Twin3D({
           />
         </div>
 
-        {showCameras && (
+        {showCameras && !full && (
           <CameraPipStrip
             capabilities={capabilities}
             telemetry={telemetry}
-            active={active && showCameras}
+            active={active && showCameras && !full}
+            onStartCameras={onStartCameras}
+            cameraMessage={cameraMessage}
           />
         )}
       </div>
@@ -424,7 +559,14 @@ export default function Twin3D({
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={!skillOnline || !previewQ || command.pending || ikInfo?.clearance?.collision === true}
+                disabled={
+                  !skillOnline ||
+                  !previewQ ||
+                  !previewChecked ||
+                  previewCheckPending ||
+                  previewClearance?.collision === true ||
+                  command.pending
+                }
                 onClick={executePreview}
               >
                 <Play size={13} />Execute
@@ -440,12 +582,20 @@ export default function Twin3D({
                 )}
               </div>
             )}
-            {ikInfo && (
-              <p className="muted" style={{ fontSize: "12px" }}>
-                {ikInfo.ok ? "Solution clear" : `Blocked (${ikInfo.clearance?.reason || "infeasible"})`} · pos{" "}
+            {ikInfo ? (
+              <p className={ikInfo.ok && ikInfo.clearance?.collision !== true ? "muted" : "danger"} style={{ fontSize: "12px" }}>
+                {ikInfo.ok && ikInfo.clearance?.collision !== true
+                  ? "Solution clear"
+                  : `Blocked (${ikInfo.clearance?.reason || "infeasible"})`} · pos{" "}
                 {ikInfo.pos_err_mm.toFixed(1)} mm · rot {ikInfo.rot_err_deg.toFixed(1)}°
               </p>
-            )}
+            ) : previewClearance?.collision === true ? (
+              <p className="danger" style={{ fontSize: "12px" }}>
+                Blocked ({previewClearance.reason || "collision"})
+              </p>
+            ) : previewCheckPending ? (
+              <p className="muted" style={{ fontSize: "12px" }}>Checking clearance…</p>
+            ) : null}
             <FormMessage message={command.message} />
           </div>
         </section>
@@ -472,7 +622,7 @@ export default function Twin3D({
                     max={hi}
                     step={0.5}
                     value={deg}
-                    onChange={(e) => void jogJoint(i, Number(e.currentTarget.value))}
+                    onChange={(e) => jogJoint(i, Number(e.currentTarget.value))}
                   />
                 </label>
               )
@@ -519,6 +669,7 @@ function GlbViewport({
   assetUrl,
   linkPoses,
   active,
+  theme,
   cameraPosition,
   cameraTarget,
   cameraPreset,
@@ -529,6 +680,7 @@ function GlbViewport({
   assetUrl: string
   linkPoses: Record<string, number[]> | null
   active: boolean
+  theme: ResolvedTheme
   cameraPosition?: [number, number, number]
   cameraTarget?: [number, number, number]
   cameraPreset: { preset: CameraPreset; seq: number }
@@ -543,10 +695,14 @@ function GlbViewport({
   const onGizmoMoveRef = useRef(onGizmoMove)
   onGizmoMoveRef.current = onGizmoMove
 
+  const sceneRef = useRef<THREE.Scene | null>(null)
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
   const orbitRef = useRef<OrbitControls | null>(null)
+  const gridRef = useRef<THREE.GridHelper | null>(null)
   const transformRef = useRef<TransformControls | null>(null)
   const targetProxyRef = useRef<THREE.Mesh | null>(null)
+  const proxyMatRef = useRef<THREE.MeshStandardMaterial | null>(null)
   const draggingRef = useRef(false)
   const [loadError, setLoadError] = useState("")
 
@@ -554,9 +710,10 @@ function GlbViewport({
     const el = containerRef.current
     if (!el || !assetUrl) return
 
+    const isDark = theme === "dark"
     const scene = new THREE.Scene()
-    const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches
     scene.background = new THREE.Color(isDark ? 0x16161a : 0xf5f5f7)
+    sceneRef.current = scene
 
     // Robotics Z-up world wrapped into Three.js Y-up camera space
     const world = new THREE.Group()
@@ -573,6 +730,7 @@ function GlbViewport({
       isDark ? 0x23232a : 0xe4e4e7,
     )
     scene.add(grid)
+    gridRef.current = grid
 
     const camera = new THREE.PerspectiveCamera(40, el.clientWidth / Math.max(1, el.clientHeight), 0.02, 20)
     const camPos = cameraPosition ?? [1.05, 0.85, 0.95]
@@ -584,6 +742,7 @@ function GlbViewport({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.setSize(el.clientWidth, el.clientHeight)
     el.appendChild(renderer.domElement)
+    rendererRef.current = renderer
 
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
@@ -603,6 +762,7 @@ function GlbViewport({
     targetProxy.visible = false
     world.add(targetProxy)
     targetProxyRef.current = targetProxy
+    proxyMatRef.current = proxyMat
 
     const transform = new TransformControls(camera, renderer.domElement)
     transform.setMode("translate")
@@ -679,6 +839,49 @@ function GlbViewport({
     })
     ro.observe(el)
 
+    return () => {
+      ro.disconnect()
+      transform.detach()
+      transform.dispose()
+      if (gridRef.current) {
+        gridRef.current.geometry.dispose()
+        const mat = gridRef.current.material
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+        else mat.dispose()
+        gridRef.current = null
+      }
+      proxyGeo.dispose()
+      proxyMat.dispose()
+      controls.dispose()
+      renderer.dispose()
+      sceneRef.current = null
+      rendererRef.current = null
+      cameraRef.current = null
+      orbitRef.current = null
+      transformRef.current = null
+      targetProxyRef.current = null
+      proxyMatRef.current = null
+      if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assetUrl])
+
+  // Run WebGL animation loop ONLY while the 3D tab is active
+  useEffect(() => {
+    if (!active) return
+    const renderer = rendererRef.current
+    const scene = sceneRef.current
+    const camera = cameraRef.current
+    const controls = orbitRef.current
+    const el = containerRef.current
+    if (!renderer || !scene || !camera || !controls) return
+
+    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+      camera.aspect = el.clientWidth / el.clientHeight
+      camera.updateProjectionMatrix()
+      renderer.setSize(el.clientWidth, el.clientHeight)
+    }
+
     let raf = 0
     const tick = () => {
       raf = requestAnimationFrame(tick)
@@ -686,19 +889,35 @@ function GlbViewport({
       renderer.render(scene, camera)
     }
     tick()
+    return () => cancelAnimationFrame(raf)
+  }, [active, assetUrl])
 
-    return () => {
-      cancelAnimationFrame(raf)
-      ro.disconnect()
-      transform.detach()
-      transform.dispose()
-      proxyGeo.dispose()
-      proxyMat.dispose()
-      controls.dispose()
-      renderer.dispose()
-      if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement)
+  // Keep Three.js background, grid, and target sphere synchronized with manual/system theme changes
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene) return
+    const isDark = theme === "dark"
+    scene.background = new THREE.Color(isDark ? 0x16161a : 0xf5f5f7)
+    if (gridRef.current) {
+      scene.remove(gridRef.current)
+      gridRef.current.geometry.dispose()
+      const mat = gridRef.current.material
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+      else mat.dispose()
+      const nextGrid = new THREE.GridHelper(
+        2.0,
+        20,
+        isDark ? 0x3b3b44 : 0xd4d4d8,
+        isDark ? 0x23232a : 0xe4e4e7,
+      )
+      scene.add(nextGrid)
+      gridRef.current = nextGrid
     }
-  }, [assetUrl])
+    if (proxyMatRef.current) {
+      proxyMatRef.current.color.setHex(isDark ? 0x34d399 : 0x15803d)
+      proxyMatRef.current.emissive.setHex(isDark ? 0x10b981 : 0x166534)
+    }
+  }, [theme])
 
   // Apply link poses when live or preview updates
   useEffect(() => {

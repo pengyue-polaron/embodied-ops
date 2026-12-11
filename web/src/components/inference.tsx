@@ -1,7 +1,7 @@
 import { useId, useState } from "react"
 import { FormMessage, Status, WorkflowLog, type Confirm } from "@/components/feedback"
 import { InferenceCameraPreview } from "@/components/inference-camera-preview"
-import { Camera } from "@/components/overview"
+import { CameraGrid } from "@/components/overview"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -10,8 +10,6 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { json, useCommand, usePoll } from "@/lib/api"
 import { fieldOptions, type useCatalog } from "@/lib/catalog"
 import {
-  isCameraLive,
-  isCameraOnline,
   type CameraDescriptor,
   type FieldValue,
   type FormValues,
@@ -55,12 +53,14 @@ function resolveInferenceValues(fields: WorkflowField[], overrides: FormValues):
   return out
 }
 
-export default function Inference({ capabilities, active, telemetry, confirm, registry }: {
+export default function Inference({ capabilities, active, telemetry, confirm, registry, onStartCameras, cameraMessage }: {
   capabilities: WorkspaceCapabilities
   active: boolean
   telemetry: Telemetry | null
   confirm: Confirm
   registry: ReturnType<typeof useCatalog>
+  onStartCameras?: () => void
+  cameraMessage?: { text: string; error?: boolean }
 }) {
   const features = new Set(capabilities.features ?? [])
   const hasFramingPreview = features.has("inference_framing")
@@ -163,8 +163,14 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
   return (
     <div className="operations-grid">
       <div className="workspace-column">
-        <section className="workspace-section" aria-label="Inference controls">
-          <div className="field-form">
+        <section className="workspace-section panel-card" aria-label="Inference controls">
+          <header className="section-heading">
+            <h2>Inference</h2>
+            <Status role="status" tone={error || owned?.state === "failed" ? "error" : owned?.active ? "ok" : "neutral"}>
+              {state}
+            </Status>
+          </header>
+          <div className="section-body field-form">
             {registry.error && <Button variant="secondary" size="sm" onClick={registry.retry}>Reload configuration</Button>}
             {registry.catalog && !form && <p className="muted">No inference workflow configured.</p>}
             {form && (
@@ -197,9 +203,6 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
                     description: `${capabilities.title} will move to its configured start pose. Clear the work area before continuing.`,
                   })}>Reset</Button>
               )}
-              <Status role="status" tone={error || owned?.state === "failed" ? "error" : owned?.active ? "ok" : "neutral"}>
-                {state}
-              </Status>
             </div>
             {showProgress && (
               <div className="inference-progress">
@@ -216,7 +219,7 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
           </div>
         </section>
         {(log || (snapshot?.active && !owned)) && (
-          <section className="workspace-section activity" aria-label="Inference activity">
+          <section className="workspace-section activity panel-card" aria-label="Inference activity">
             <header className="section-heading"><h2>Operation log</h2></header>
             <div className="section-body field-form">
               {snapshot?.name && <p>{snapshot.name}</p>}
@@ -226,27 +229,19 @@ export default function Inference({ capabilities, active, telemetry, confirm, re
         )}
       </div>
       {hasFramingPreview ? (
-        <InferenceCameraPreview active={active} telemetry={telemetry} />
+        <div className="panel-card">
+          <InferenceCameraPreview active={active} telemetry={telemetry} />
+        </div>
       ) : (
-        <section className="workspace-section" aria-label="Camera views">
-          <div className="camera-previews" data-count={cameraList.length}>
-            {cameraList.map((cam) => {
-              const entry = telemetry?.cameras?.[cam.id]
-              const healthObj = typeof entry === "object" && entry !== null ? entry : undefined
-              return (
-                <Camera
-                  key={cam.id}
-                  name={cam.id}
-                  title={cam.label}
-                  live={isCameraLive(entry)}
-                  online={isCameraOnline(entry, telemetry?.devices?.[cam.id])}
-                  meta={healthObj}
-                  active={active}
-                />
-              )
-            })}
-          </div>
-        </section>
+        <div className="panel-card">
+          <CameraGrid
+            cameras={cameraList}
+            telemetry={telemetry}
+            active={active}
+            onStartCameras={onStartCameras}
+            cameraMessage={cameraMessage}
+          />
+        </div>
       )}
     </div>
   )
