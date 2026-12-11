@@ -5,69 +5,112 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="Apache-2.0 License" src="https://img.shields.io/badge/License-Apache--2.0-blue.svg"></a>
-</p>
-
-`embodied-ops` is the shared operational foundation behind **OpenArm Runtime**, **Galaxea A1 Runtime**, and **Unitree G1 Runtime**. It packages the workflows, interfaces, and runtime contracts that stay the same across robots so each hardware repository can stay thin and focused on physical control. The core package uses only the Python standard library with zero mandatory runtime dependencies.
-
-## Design Philosophy
-
-Embodied AI experiments share a surprisingly uniform lifecycle regardless of robot morphology. Teams collect demonstrations, curate and export datasets, run policies or grasp models, monitor cameras and joint telemetry, and expose safe skills to operators and AI agents. Every time a new arm or humanoid joins the lab, rebuilding the web console, dataset queue, camera preview server, or MCP bridge from scratch creates drift and maintenance overhead.
-
-`embodied-ops` separates the problem cleanly into two halves:
-
-1. **Physical authority belongs to the Runtime.** Each robot runtime owns its real-time motor control loop, hardware drivers, kinematics, inverse kinematics, collision boundaries, calibration, and physical safety limits.
-2. **Operational workflows and interaction belong to `embodied-ops`.** Everything above the actuator boundary lives here: the unified Web Workspace and 3D viewer shell, camera preview transport, guarded skill execution and MCP stdio bridge, LeRobot dataset recording and background export, inference leases, and lightweight GraspGen pose primitives.
-
-We follow five guiding principles across `embodied-ops` and every runtime built on top of it:
-
-- **Plain, minimal abstractions.** The cleanest abstraction is always the simplest one. Share real mechanics that repeat across robots, and never force unrelated hardware morphologies into an awkward common denominator.
-- **Unified operator semantics.** Every robot speaks the same operational language. Standard lifecycle actions such as **Ready**, **Park**, and **Reset** keep consistent names and expectations across platforms, while each runtime implements the exact physical posture and trajectory suited to its own mechanics.
-- **Avoid ROS by default.** Heavy middleware stacks coupled to specific Ubuntu releases slow down iteration and introduce fragile environment dependencies. Modern runtimes communicate directly with hardware over native C++, CAN, USB, or lightweight DDS and expose clean HTTP and MCP interfaces for humans and agents.
-- **Beat official baselines.** Vendor SDK examples and factory controllers are rarely optimal for real-world manipulation. Every runtime is expected to measure, calibrate, and tune its control loop, kinematics, and teleoperation ergonomics until it clearly outperforms the official baseline.
-- **No defensive over-engineering.** Write direct, readable code that solves real hardware and operational failures. Avoid speculative guard layers, bloated compatibility shims, and redundant abstraction towers.
-
-For the full engineering checklist when building or auditing a robot runtime, read [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md).
-
-## Unified Web Workspace
-
-Every runtime built on `embodied-ops[web]` shares the same browser interface, automatically adapting its tabs, 3D model, and camera grid from `GET /api/capabilities`, and its joint signal groups from `GET /api/signals`. Below is the same packaged UI running across **Galaxea A1**, **OpenArm**, and **Unitree G1**.
-
-<p align="center">
-  <img src="docs/assets/workspace_collection.webp" alt="Unified Web Workspace collection view with live Galaxea A1 agent and wrist cameras" width="98%">
+  <a href="https://pypi.org/project/embodied-ops/">PyPI</a> &nbsp;·&nbsp;
+  <a href="docs/RUNTIME_STANDARD.md">Runtime Standard</a> &nbsp;·&nbsp;
+  <a href="docs/ARCHITECTURE.md">Architecture</a> &nbsp;·&nbsp;
+  <a href="LICENSE">Apache-2.0</a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/workspace_3d_twin.webp" alt="Unified Web Workspace 3D digital twin and interactive IK planner on bimanual OpenArm" width="98%">
+  <img src="docs/assets/architecture_overview.png" alt="Two-layer architecture separating embodied-ops operational workflows from thin native zero-ROS robot runtimes" width="96%">
 </p>
 
-<p align="center">
-  <img src="docs/assets/workspace_signals.webp" alt="Unified Web Workspace named-group joint signals and diagnostics on Unitree G1" width="98%">
-</p>
+`embodied-ops` is the shared operational foundation behind **OpenArm Runtime**, **Galaxea A1 Runtime**, and **Unitree G1 Runtime**. It packages the workflows, browser UI, dataset pipelines, and guarded skill interfaces that repeat across robots so every hardware repository stays thin and focused on physical control. The core package uses only the Python standard library with zero mandatory runtime dependencies.
 
 ## Supported Robot Runtimes
 
-| Runtime | Hardware | Real-Time Stack | Shared `embodied-ops` Surface |
-| --- | --- | --- | --- |
-| **OpenArm Runtime** | Bimanual 7-DoF OpenArm arms with wrist and workspace RealSense cameras | Native C++ SocketCAN loop | Web Workspace, 3D GLB twin, Camera Preview, Guarded Skills and MCP, LeRobot export, GraspGen |
-| **Galaxea A1 Runtime** | Single-arm 6-DoF Galaxea A1 with SO leader and dual cameras | Native C++ USB-CDC loop | Web Workspace, 3D GLB twin, Camera Preview, Guarded Skills and MCP, Inference Framing, LeRobot export |
-| **Unitree G1 Runtime** | Dual-arm Unitree G1 humanoid with Dex3-1 dexterous hands | Native CycloneDDS and low-latency arm controller | Web Workspace, 3D GLB twin, Grouped Arm and Hand Signals, Guarded Skills and MCP, Teleop Clutch |
+<table>
+  <tr>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://github.com/pengyue-polaron/openarm-runtime">
+        <img src="docs/assets/robots/openarm_thumb.webp" alt="OpenArm Runtime bimanual station" width="100%">
+      </a>
+      <br>
+      <strong><a href="https://github.com/pengyue-polaron/openarm-runtime">OpenArm Runtime</a></strong>
+      <br>
+      <sub>Bimanual 7-DoF · C++17 150 Hz SocketCAN FD · KDL Dynamics · Inline Wrist F/T · D405 & Fin-Ray Kits</sub>
+    </td>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://github.com/pengyue-polaron/galaxea-a1-runtime">
+        <img src="docs/assets/robots/galaxea_a1_thumb.webp" alt="Galaxea A1 follower and SO-101 leader station" width="100%">
+      </a>
+      <br>
+      <strong><a href="https://github.com/pengyue-polaron/galaxea-a1-runtime">Galaxea A1 Runtime</a></strong>
+      <br>
+      <sub>6-DoF Arm · C++17 500 Hz USB-CDC · A1 OptControl DOB · FastLmIkSolver · SO-101 Leader & GraspGenX</sub>
+    </td>
+    <td width="33.3%" align="center" valign="top">
+      <a href="https://github.com/pengyue-polaron/unitree-g1-runtime">
+        <img src="docs/assets/robots/unitree_g1_thumb.webp" alt="Unitree G1 humanoid QP-IK bimanual kinematics" width="100%">
+      </a>
+      <br>
+      <strong><a href="https://github.com/pengyue-polaron/unitree-g1-runtime">Unitree G1 Runtime</a></strong>
+      <br>
+      <sub>29-DoF + Dex3-1 Hands · 250 Hz CycloneDDS · Mink Humanoid QP-IK · C2 Tracker · Bare-Hand XR</sub>
+    </td>
+  </tr>
+</table>
+
+## Design Philosophy
+
+Embodied AI experiments follow the same lifecycle across very different robot morphologies. Teams collect demonstrations, validate and export datasets, deploy policies or grasp models, inspect live cameras and joint signals, and expose safe skills to operators and AI agents. Rebuilding the web console, dataset queue, camera preview server, or MCP bridge for every new arm or humanoid creates drift and long-term maintenance drag.
+
+`embodied-ops` draws a clean boundary between two layers:
+
+1. **Physical authority belongs to the Runtime.** Each robot runtime owns its real-time motor control loop, hardware drivers, kinematics, inverse kinematics, collision envelopes, calibration, and physical safety limits.
+2. **Operational workflows belong to `embodied-ops`.** Everything above the actuator boundary lives here: the unified Web Workspace and 3D viewer shell, camera preview transport, guarded skill execution and MCP stdio bridge, LeRobot dataset recording and background export, inference leases, and pure-stdlib GraspGen pose primitives.
+
+Five engineering principles guide `embodied-ops` and every runtime built on top of it:
+
+- **Plain, minimal abstractions.** The cleanest abstraction is always the simplest one. Share real operational mechanics that repeat across platforms, and never force distinct hardware morphologies into an awkward common denominator.
+- **Unified operator semantics.** Every robot speaks the same operational language. Lifecycle actions such as **Ready**, **Park**, and **Reset** keep uniform names and expectations across platforms, while each runtime implements the exact physical posture and trajectory suited to its mechanics.
+- **Avoid ROS by default.** Heavy middleware stacks tied to specific Ubuntu releases slow iteration and introduce fragile environment dependencies. Modern runtimes talk directly to hardware over native C++, SocketCAN, USB, or lightweight DDS and expose clean HTTP and MCP interfaces to humans and agents.
+- **Beat official baselines.** Factory controllers and vendor demo scripts are rarely tuned for real-world manipulation. Every runtime measures, calibrates, and tunes its control loop, kinematics, and teleoperation ergonomics until it clearly outperforms the official stack.
+- **No defensive over-engineering.** Write direct, readable code that solves real hardware and operational failure modes. Skip speculative guard towers, bloated compatibility shims, and unnecessary indirection.
+
+> [!NOTE]
+> Building or auditing a new robot runtime? Read the complete engineering checklist in [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md).
+
+## Unified Web Workspace
+
+Every runtime built on `embodied-ops[web]` runs the exact same packaged browser interface, dynamically adapting its features, 3D robot model, and camera grid from `GET /api/capabilities`, its operator workflows from `GET /api/catalog`, and its live telemetry groups from `GET /api/signals`.
+
+<p align="center">
+  <img src="docs/assets/workspace_collection.webp" alt="Unified Web Workspace collection view with live Galaxea A1 front and wrist cameras" width="96%">
+  <br>
+  <em>Live demonstration collection and task management on Galaxea A1 with synchronized front and wrist camera feeds.</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/workspace_3d_twin.webp" alt="Unified Web Workspace 3D digital twin and interactive IK planner on bimanual OpenArm" width="100%">
+      <br>
+      <sub><strong>3D Digital Twin & Interactive IK</strong> · Real-time Three.js GLB viewer on bimanual OpenArm.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/workspace_signals.webp" alt="Unified Web Workspace named-group joint signals and diagnostics on Unitree G1" width="100%">
+      <br>
+      <sub><strong>Named-Group Joint Signals</strong> · Four-group arm and Dex3-1 hand telemetry on Unitree G1.</sub>
+    </td>
+  </tr>
+</table>
 
 ## Shared Capabilities
 
-| Area | Package | What It Provides |
+| Area | Module | What It Provides |
 | --- | --- | --- |
 | Unified Web Workspace | `embodied_ops.workspace` | Shared `aiohttp` shell, packaged React and Three.js UI, dynamic robot favicon, skill and MJPEG proxies, HTTP health probes, and generic named-group `SignalRingBuffer` |
 | Guarded Skills and MCP | `embodied_ops.skills` | Single-source `SkillRegistry`, exclusive `SkillExecutionGate` with cancellation epochs, stdlib `SkillHttpServer`, and `SkillMcpBridge` with `run_skill_mcp_stdio` |
 | Runtime Contracts | `embodied_ops.runtime` | `ArmSpec`, `ArmSample`, `JointGroupSpec`, `JointGroupSample`, `RobotSnapshot`, `ThreadedCameraPreviewServer`, `CameraPreviewHttpServer`, and `HttpCameraReader` |
 | Inference and GraspGen | `embodied_ops.inference` | `InferenceEndpoint`, ownership-safe `ManagedInferenceLease`, `GraspGenHttpClient`, and pure-stdlib `GraspCandidate` transform, pre-grasp, and ranking primitives |
-| Collection and Datasets | `embodied_ops.collection`, `embodied_ops.datasets`, `embodied_ops.export_queue` | Interactive capture protocol, leading-stillness trimming, `AtomicLeRobotEpisode` atomic staging and commit, `IdleExportWorker`, and LeRobot v3 to v2.1 conversion |
-| Operator Panel and Tasks | `embodied_ops.operator_panel`, `embodied_ops.task_registry`, `embodied_ops.evaluation` | Standardized workflow and posture form builders, process supervision, create-only task prompt registries, and deterministic evaluation plans |
+| Collection and Datasets | `embodied_ops.collection`, `datasets`, `export_queue` | Interactive capture protocol, leading-stillness trimming, `AtomicLeRobotEpisode` staging and commit, `IdleExportWorker`, and LeRobot v3 to v2.1 conversion |
+| Operator Panel and Tasks | `embodied_ops.operator_panel`, `task_registry`, `evaluation` | Standardized workflow and posture form builders, process supervision, create-only task prompt registries, and deterministic evaluation plans |
 | Teleoperation Primitives | `embodied_ops.teleop` | Source-neutral Cartesian targets, `CartesianClutchMapper`, `CartesianTargetGuard`, and optional ZeroMQ transport |
 
 ## Installation
 
-Install the zero-dependency core or enable only the extras your runtime needs:
+Install the zero-dependency core or add only the optional extras your runtime uses:
 
 ```bash
 python -m pip install embodied-ops
@@ -109,6 +152,9 @@ run_workspace(
 )
 ```
 
+<details>
+<summary><strong>More Examples: Guarded HTTP &amp; MCP Skills and GraspGen SE(3) Ranking</strong></summary>
+
 ### Expose Guarded Skills over HTTP and MCP
 
 ```python
@@ -135,8 +181,6 @@ server = SkillHttpServer(registry, host="127.0.0.1", port=8780)
 server.serve_forever()
 ```
 
-A runtime MCP entrypoint reduces to a single call:
-
 ```python
 from embodied_ops.skills import run_skill_mcp_stdio
 
@@ -154,7 +198,9 @@ raise SystemExit(
 from embodied_ops.inference import GraspCandidate, GraspGenHttpClient, filter_and_rank_grasps
 
 client = GraspGenHttpClient("http://127.0.0.1:8890")
-raw = client.infer_from_depth_b64(depth_mm_b64=..., height=480, width=640, fx=..., fy=..., cx=..., cy=...)
+raw = client.infer_from_depth_b64(
+    depth_mm_b64=..., height=480, width=640, fx=..., fy=..., cx=..., cy=...
+)
 candidates = [
     GraspCandidate(
         position_m=tuple(item["position"]),
@@ -168,14 +214,14 @@ candidates = [
 best = filter_and_rank_grasps(candidates, min_score=0.5, max_results=5)
 ```
 
-## Documentation
+</details>
 
-- [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md): Design standard for building and documenting robot runtimes
+## Documentation and Development
+
+- [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md): Design standard for building and auditing robot runtimes
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): Ownership matrix and explicit non-goals
 - [`src/embodied_ops/operator_panel/README.md`](src/embodied_ops/operator_panel/README.md): Panel adapter contract
 - [`docs/source-calibration.md`](docs/source-calibration.md): Teleoperation source calibration provenance
-
-## Development
 
 ```bash
 uv sync --all-extras --dev
