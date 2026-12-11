@@ -1,19 +1,22 @@
-import { defineConfig } from "vite"
-import react from "@vitejs/plugin-react"
 import { fileURLToPath } from "node:url"
+import tailwindcss from "@tailwindcss/vite"
+import react from "@vitejs/plugin-react"
+import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [react()],
-  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  base: "/",
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+  },
   build: {
-    outDir: "../src/embodied_ops/operator_panel/assets",
+    outDir: fileURLToPath(new URL("../src/embodied_ops/workspace/assets", import.meta.url)),
     emptyOutDir: true,
-    cssCodeSplit: false,
     rollupOptions: {
       output: {
-        entryFileNames: "panel.js",
-        assetFileNames: (asset) =>
-          asset.name?.endsWith(".css") ? "panel.css" : "assets/[name]-[hash][extname]",
+        manualChunks(id) {
+          if (id.includes("node_modules/three")) return "three-vendor"
+        },
       },
     },
   },

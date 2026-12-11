@@ -1,6 +1,6 @@
 [project]
 name = "embodied-ops"
-version = "0.13.0"
+version = "0.14.0"
 description = "Hardware-independent operational workflows for embodied AI"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,6 +22,7 @@ dependencies = []
 
 [project.optional-dependencies]
 huggingface = ["huggingface-hub>=1.0.0,<2.0.0"]
+web = ["aiohttp>=3.9"]
 teleop-zmq = ["pyzmq>=26"]
 teleop-foxglove = ["pyzmq>=26", "foxglove-sdk>=0.27,<0.28", "websockets>=15,<18"]
 lerobot-dataset = [
@@ -48,10 +49,12 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 embodied_ops = ["py.typed"]
-"embodied_ops.operator_panel" = ["README.md", "assets/*", "assets/**/*"]
+"embodied_ops.operator_panel" = ["README.md"]
+"embodied_ops.workspace" = ["assets/*", "assets/**/*"]
 
 [dependency-groups]
 dev = [
+    "aiohttp>=3.9",
     "build>=1.2",
     "pytest>=8.3",
     "ruff>=0.11",

@@ -144,16 +144,28 @@ with lease as endpoint:
 
 ---
 
-## Operator Panel & Foxglove
+## Unified Web Workspace (`embodied-ops[web]`)
 
-A robot repository implements the minimal `PanelAdapter` and owns every catalog
-value, command, and hardware decision. The generic package serves the packaged
-UI and runs one validated workflow at a time:
+A robot repository implements `PanelAdapter` (for supervised workflows) and attaches only the capabilities it supports (`WorkflowProvider`, `TelemetryProvider`, `CameraStreamProvider`, `SkillProxy`, `ViserProxy`, optional `PasswordCookieAuth`). The unified `aiohttp` shell and packaged React 19 UI drive tabs dynamically from `GET /api/capabilities`:
 
 ```python
-from embodied_ops.operator_panel import serve_operator_panel
+from embodied_ops.operator_panel import OperatorPanelApplication
+from embodied_ops.workspace import (
+    LocalWorkflowProvider,
+    WorkspaceCapabilities,
+    WorkspaceConfig,
+    run_workspace,
+)
 
-serve_operator_panel(adapter, bind="127.0.0.1", port=8765)
+app = OperatorPanelApplication(adapter)
+run_workspace(
+    WorkspaceConfig(
+        capabilities=WorkspaceCapabilities(robot_id="openarm", title="OpenArm"),
+        bind="127.0.0.1",
+        port=8766,
+    ),
+    workflow=LocalWorkflowProvider(app),
+)
 ```
 
 `GET /api/status` returns a versioned, read-only workflow snapshot (`run_id`,

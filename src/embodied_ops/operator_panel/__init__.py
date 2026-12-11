@@ -40,15 +40,11 @@ from .protocol import (
     strip_protocol_events,
 )
 from .process import WORKFLOW_STATUS_SCHEMA_VERSION
-from .server import (
-    OperatorPanelApplication,
-    create_operator_panel_server,
-    serve_operator_panel,
-    serve_operator_panel_application,
-)
+from .application import CapabilityUnavailable, OperatorPanelApplication
 
 __all__ = [
     "CameraProvider",
+    "CapabilityUnavailable",
     "ConfigurationProvider",
     "DocumentKind",
     "InputAction",
@@ -67,14 +63,11 @@ __all__ = [
     "announce_progress",
     "checkbox_field",
     "combobox_field",
-    "create_operator_panel_server",
     "fetch_camera_health",
     "normalize_camera_health",
     "option",
     "order_workflow_forms",
     "parse_event",
-    "serve_operator_panel",
-    "serve_operator_panel_application",
     "select_field",
     "standard_camera_controls",
     "standard_core_workflows",
