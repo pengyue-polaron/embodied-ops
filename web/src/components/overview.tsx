@@ -68,6 +68,9 @@ export function Overview({
     })
   }
 
+  const cameraUpdating = wf?.active && wf.workflow === "camera"
+  const deviceFailure = wf?.state === "failed" && ["driver", "camera"].includes(wf.workflow)
+
   return (
     <div className="collection-page">
       {telemetry?.alert?.active && <AlertBanner alert={telemetry.alert} />}
@@ -90,12 +93,16 @@ export function Overview({
         <div className="capture-preview">
           {cameraList.length > 0 && (
             <section aria-label="Camera views">
-              <CameraControls
-                capabilities={capabilities}
-                telemetry={telemetry}
-                registry={registry}
-                openOperations={openOperations}
-              />
+              {(cameraUpdating || deviceFailure) && (
+                <div className="device-actions">
+                  {cameraUpdating && <Status role="status">Starting cameras…</Status>}
+                  {deviceFailure && (
+                    <Button variant="ghost" className="danger" size="sm" onClick={openOperations}>
+                      View device error
+                    </Button>
+                  )}
+                </div>
+              )}
               <div className="camera-previews" data-count={cameraList.length}>
                 {cameraList.map((cam) => {
                   const entry = telemetry?.cameras?.[cam.id]
@@ -223,60 +230,6 @@ function StatusBar({
         </div>
       ))}
     </dl>
-  )
-}
-
-function CameraControls({
-  capabilities,
-  telemetry,
-  registry,
-  openOperations,
-}: {
-  capabilities: WorkspaceCapabilities
-  telemetry: Telemetry | null
-  registry: ReturnType<typeof useCatalog>
-  openOperations: () => void
-}) {
-  const command = useCommand()
-  const [submitted, setSubmitted] = useState("")
-  const wf = normalizeWorkflow(telemetry?.workflow)
-  const workflow = wf?.available ? wf : null
-  const run = workflow ? `${workflow.run_id}:${workflow.revision}` : ""
-  const controlEnabled = telemetry?.control_enabled ?? capabilities.control_enabled ?? true
-  const busy = !controlEnabled || !workflow || command.pending || run === submitted
-  const startCamera = registry.catalog?.camera_controls.find(({ values }) => values.action === "start")
-  const cams = capabilities.cameras ?? []
-  const allLive = cams.length > 0 && cams.every((c) => isCameraLive(telemetry?.cameras?.[c.id]))
-  const showStartCamera = startCamera && !workflow?.active && !allLive
-  const deviceFailure = workflow?.state === "failed" && ["driver", "camera"].includes(workflow.workflow)
-  const updating = workflow?.active && workflow.workflow === "camera"
-
-  if (!showStartCamera && !deviceFailure && !updating && !command.message) return null
-  return (
-    <div className="device-actions">
-      {showStartCamera && (
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={busy}
-          onClick={() =>
-            void command.run(async () => {
-              await json("/api/start", { values: { workflow: startCamera.workflow, values: startCamera.values } })
-              setSubmitted(run)
-            })
-          }
-        >
-          <Video />Start cameras
-        </Button>
-      )}
-      {updating && <Status role="status">Updating cameras</Status>}
-      {deviceFailure && (
-        <Button variant="ghost" className="danger" size="sm" onClick={openOperations}>
-          View device error
-        </Button>
-      )}
-      <FormMessage message={command.message} />
-    </div>
   )
 }
 

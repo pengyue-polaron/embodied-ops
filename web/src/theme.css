@@ -139,12 +139,32 @@
 }
 .brand { font-size: 14px; font-weight: 680; letter-spacing: -0.02em; white-space: nowrap; }
 .account { gap: 6px; }
-.topbar [data-slot="tabs-list"] { align-self: stretch; height: auto; padding: 0; }
-[data-slot="tabs-trigger"] { font-size: 13px; padding-inline: 10px; }
-[data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"]::after {
-  inset: auto 8px 0;
-  height: 1.5px;
-  background: var(--foreground);
+.topbar .primary-tabs {
+  background: transparent;
+  padding: 0;
+  gap: 2px;
+  height: auto;
+}
+.topbar .primary-tabs [data-slot="tabs-trigger"] {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--muted-foreground);
+  background: transparent;
+  box-shadow: none;
+  flex: 0 0 auto;
+}
+.topbar .primary-tabs [data-slot="tabs-trigger"]::after { display: none; }
+.topbar .primary-tabs [data-slot="tabs-trigger"]:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.topbar .primary-tabs [data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--selected);
+  color: var(--foreground);
+  font-weight: 600;
 }
 .workspace-main { padding-block: 14px 24px; }
 .workspace-loading { display: grid; place-items: center; min-height: 100dvh; }

@@ -78,7 +78,7 @@ export default function Workspace({ capabilities }: { capabilities: WorkspaceCap
       <header className="topbar">
         <div className="topbar-inner">
           <span className="brand">{capabilities.title}</span>
-          <TabsList className="primary-tabs" variant="line" aria-label="Workspace">
+          <TabsList className="primary-tabs" aria-label="Workspace">
             <TabsTrigger value="collection">Collection</TabsTrigger>
             {has3DView && <TabsTrigger value="view3d">3D View</TabsTrigger>}
             {hasInference && <TabsTrigger value="inference">Inference</TabsTrigger>}
