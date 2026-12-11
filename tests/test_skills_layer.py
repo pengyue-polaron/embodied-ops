@@ -296,3 +296,45 @@ def test_gate_run_exclusive_pins_lease_even_if_outer_lease_releases():
     t.join(timeout=2.0)
     assert observed_cancel == [True]
     assert gate.is_busy is False
+
+
+def test_run_skill_http_server_calls_on_close_even_when_factory_raises():
+    from embodied_ops.skills import run_skill_http_server
+
+    closed = []
+    with pytest.raises(RuntimeError, match="boom"):
+        run_skill_http_server(
+            lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+            on_close=lambda: closed.append(True),
+        )
+    assert closed == [True]
+
+
+def test_run_skill_http_server_handles_sigterm_during_bind():
+    import os
+    import signal
+
+    from embodied_ops.skills import http as skills_http
+    from embodied_ops.skills import run_skill_http_server
+
+    gate = SkillExecutionGate()
+    reg = SkillRegistry(robot_id="sigterm-test", gate=gate)
+    closed = []
+    orig_cls = skills_http._ReusableThreadingHTTPServer
+
+    class _SigtermDuringBind(orig_cls):
+        def __init__(self, *args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+            super().__init__(*args, **kwargs)
+
+    skills_http._ReusableThreadingHTTPServer = _SigtermDuringBind
+    try:
+        rc = run_skill_http_server(
+            lambda: SkillHttpServer(reg, host="127.0.0.1", port=0),
+            on_close=lambda: closed.append(True),
+        )
+    finally:
+        skills_http._ReusableThreadingHTTPServer = orig_cls
+
+    assert rc == 0
+    assert closed == [True]

@@ -1,6 +1,7 @@
 """Shared runtime state, camera, and fail-closed session lease contracts."""
 
-from .camera import CameraFrame, CameraPreviewHttpServer, CameraReader, HttpCameraReader
+from .camera import CameraFrame, CameraReader, FreshCameraReader
+from .camera_http import CameraPreviewHttpServer, HttpCameraReader
 from .contracts import (
     RUNTIME_SNAPSHOT_SCHEMA,
     ArmSample,
@@ -28,6 +29,7 @@ __all__ = [
     "CameraFrame",
     "CameraPreviewHttpServer",
     "CameraReader",
+    "FreshCameraReader",
     "HttpCameraReader",
     "CommandLeaseUnavailableError",
     "CommandSequenceError",

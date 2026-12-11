@@ -450,3 +450,29 @@ def test_camera_preview_rejects_future_timestamp_and_closes_active_mjpeg():
             mjpeg_resp.close()
     finally:
         srv.close(timeout_s=2.0)
+
+
+def test_fresh_camera_reader_enforces_age_and_rejects_future():
+    from embodied_ops.runtime import FreshCameraReader
+
+    now = [100.0]
+
+    class _Mem:
+        def __init__(self) -> None:
+            self.f: CameraFrame | None = None
+
+        def camera_roles(self) -> tuple[str, ...]:
+            return ("front",)
+
+        def latest_jpeg(self, role: str) -> CameraFrame | None:
+            return self.f if role == "front" else None
+
+    mem = _Mem()
+    fresh = FreshCameraReader(mem, max_age_s=0.5, monotonic=lambda: now[0])
+    assert fresh.camera_roles() == ("front",)
+    mem.f = CameraFrame(role="front", jpeg_bytes=b"\xff\xd8a\xff\xd9", seq=1, monotonic_s=99.8)
+    assert fresh.latest_jpeg("front") is not None
+    mem.f = CameraFrame(role="front", jpeg_bytes=b"\xff\xd8a\xff\xd9", seq=2, monotonic_s=99.0)
+    assert fresh.latest_jpeg("front") is None
+    mem.f = CameraFrame(role="front", jpeg_bytes=b"\xff\xd8a\xff\xd9", seq=3, monotonic_s=100.5)
+    assert fresh.latest_jpeg("front") is None

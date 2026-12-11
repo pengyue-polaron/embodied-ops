@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import signal
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -76,7 +77,9 @@ class SkillHttpServer:
         self._httpd: ThreadingHTTPServer | None = None
         self._accept_thread: threading.Thread | None = None
         self._serve_thread_ident: int | None = None
+        self._serving_loop: bool = False
         self._closing: bool = False
+        self._stop_requested = threading.Event()
         self._workers_lock = threading.Lock()
         self._active_workers: int = 0
         self._workers_cv = threading.Condition(self._workers_lock)
@@ -400,16 +403,21 @@ class SkillHttpServer:
         """Start the HTTP server in a background daemon thread and return its URL."""
         with self._lifecycle_lock:
             self._require_startable_locked()
+            self._stop_requested.clear()
             self.registry.freeze()
             httpd = _ReusableThreadingHTTPServer((self.host, self.port), self._build_handler_cls())
             self._httpd = httpd
 
             def _run() -> None:
-                self._serve_thread_ident = threading.get_ident()
+                with self._lifecycle_lock:
+                    self._serve_thread_ident = threading.get_ident()
+                    self._serving_loop = True
                 try:
                     httpd.serve_forever(poll_interval=0.1)
                 finally:
-                    self._serve_thread_ident = None
+                    with self._lifecycle_lock:
+                        self._serving_loop = False
+                        self._serve_thread_ident = None
 
             self._accept_thread = threading.Thread(
                 target=_run,
@@ -420,27 +428,39 @@ class SkillHttpServer:
             addr = httpd.server_address
             return f"http://{addr[0]}:{addr[1]}"
 
-    def serve_forever(self) -> None:
+    def serve_forever(self, *, on_ready: Callable[[str], None] | None = None) -> None:
         with self._lifecycle_lock:
             self._require_startable_locked()
+            if self._stop_requested.is_set():
+                return
             self.registry.freeze()
             httpd = _ReusableThreadingHTTPServer((self.host, self.port), self._build_handler_cls())
+            if self._stop_requested.is_set():
+                httpd.server_close()
+                return
             self._httpd = httpd
             self._serve_thread_ident = threading.get_ident()
+            self._serving_loop = True
+            addr = httpd.server_address
         try:
+            if on_ready is not None:
+                on_ready(f"http://{addr[0]}:{addr[1]}")
             httpd.serve_forever(poll_interval=0.1)
         finally:
             with self._lifecycle_lock:
+                self._serving_loop = False
                 self._serve_thread_ident = None
 
     def request_stop(self) -> None:
         """Signal the accept loop to exit without deadlocking if called from the serve thread."""
+        self._stop_requested.set()
         if self._owns_registry_lifecycle:
             self.registry.gate.begin_close("http_shutdown")
         with self._lifecycle_lock:
             httpd = self._httpd
+            serving = self._serving_loop
             same_thread = self._serve_thread_ident == threading.get_ident()
-        if httpd is None:
+        if httpd is None or not serving:
             return
         if same_thread:
             threading.Thread(target=httpd.shutdown, name="skill-http-stop", daemon=True).start()
@@ -450,17 +470,19 @@ class SkillHttpServer:
     def close(self, *, timeout_s: float = 5.0) -> bool:
         """Stop accepting requests, signal active skills, and drain workers within ``timeout_s``."""
         deadline = time.monotonic() + max(0.1, float(timeout_s))
+        self._stop_requested.set()
         with self._lifecycle_lock:
             self._closing = True
             httpd = self._httpd
             accept_thread = self._accept_thread
+            serving = self._serving_loop
             same_thread = self._serve_thread_ident == threading.get_ident()
 
         if self._owns_registry_lifecycle:
             self.registry.gate.begin_close("http_shutdown")
 
         try:
-            if httpd is not None:
+            if httpd is not None and serving:
                 if same_thread:
                     threading.Thread(
                         target=httpd.shutdown, name="skill-http-stop", daemon=True
@@ -487,3 +509,61 @@ class SkillHttpServer:
                     self._httpd = None
                     self._accept_thread = None
                 self._closing = False
+
+
+def run_skill_http_server(
+    server_factory: Callable[[], SkillHttpServer],
+    *,
+    on_stop: Callable[[str], Any] | None = None,
+    on_close: Callable[[], None] | None = None,
+    ready_message: str | None = None,
+    close_timeout_s: float = 5.0,
+) -> int:
+    """Run a ``SkillHttpServer`` in the foreground with SIGTERM/SIGINT graceful drain."""
+    server: SkillHttpServer | None = None
+    prev_term = signal.getsignal(signal.SIGTERM)
+    installed_sigterm = False
+    stop_triggered = threading.Event()
+    try:
+        server = server_factory()
+
+        def _dispatch_sigterm() -> None:
+            if on_stop is not None:
+                on_stop("sigterm")
+            if server is not None:
+                server.request_stop()
+
+        def _on_term(_signum: int, _frame: Any) -> None:
+            # Never acquire server locks synchronously on the signal-interrupted main thread.
+            if stop_triggered.is_set():
+                return
+            stop_triggered.set()
+            if server is not None:
+                server._stop_requested.set()
+            threading.Thread(
+                target=_dispatch_sigterm,
+                name="skill-http-sigterm",
+                daemon=True,
+            ).start()
+
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, _on_term)
+            installed_sigterm = True
+
+        def _announce(_url: str) -> None:
+            if ready_message:
+                print(ready_message, flush=True)
+
+        server.serve_forever(on_ready=_announce)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if installed_sigterm:
+            signal.signal(signal.SIGTERM, prev_term)
+        try:
+            if server is not None:
+                server.close(timeout_s=close_timeout_s)
+        finally:
+            if on_close is not None:
+                on_close()
+    return 0

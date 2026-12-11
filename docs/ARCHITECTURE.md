@@ -10,8 +10,8 @@ across robots — without becoming a monolithic robot framework.
 
 | Layer | `embodied-ops` owns | Robot Runtime owns |
 | --- | --- | --- |
-| Runtime observation & coordination (`embodied_ops.runtime`) | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader`, stdlib `CameraPreviewHttpServer` & `HttpCameraReader`, and fail-closed `SessionLeaseManager` (multi-observer, exclusive command lease, independent heartbeat & command-inactivity watchdogs) | Hardware drivers (CAN/serial/ROS), unit conversion, physical actuator authority, motor enable/disable, calibration, physical safety relays, joint-limit policy (clamp vs reject), and reset |
-| Guarded skills & MCP (`embodied_ops.skills`) | Single-source `SkillRegistry`, atomic `SkillExecutionGate` (`CancellationToken`, `stop_generation` epochs, `run_exclusive()`), stdlib `SkillHttpServer` (`/healthz`, `/api/skills/{catalog,invoke,stop}`, `/api/camera/{role}.jpg`, plus robot-owned `RouteBinding`s), and bounded-pool `SkillMcpBridge` with dedicated stop fast-path | Planners, IK solvers (e.g., `mink` QP-IK on OpenArm, `FastLmIkSolver` / `TRAC-IK` on A1), collision models, trajectory parameterization/pacing, perception/grasp transforms, and hardware execution |
+| Runtime observation & coordination (`embodied_ops.runtime`) | Multi-arm `ArmSpec` / `ArmSample` / `RobotSnapshot` (radians, per-arm `seq` & `monotonic_s`, freshness & pair-skew checks), `validate_finite_vector`, `CameraFrame` / `CameraReader` / `FreshCameraReader` (`camera.py`), stdlib `CameraPreviewHttpServer` & strict `HttpCameraReader` (`camera_http.py`), and fail-closed `SessionLeaseManager` (multi-observer, exclusive command lease, independent heartbeat & command-inactivity watchdogs) | Hardware drivers (CAN/serial/ROS), unit conversion, physical actuator authority, motor enable/disable, calibration, physical safety relays, joint-limit policy (clamp vs reject), and reset |
+| Guarded skills & MCP (`embodied_ops.skills`) | Single-source `SkillRegistry`, atomic `SkillExecutionGate` (`CancellationToken`, `stop_generation` epochs, `run_exclusive()`), stdlib `SkillHttpServer` + `run_skill_http_server` (`/healthz`, `/api/skills/{catalog,invoke,stop}`, `/api/camera/{role}.jpg`, plus robot-owned `RouteBinding`s), and bounded-pool `SkillMcpBridge` with dedicated stop fast-path | Planners, IK solvers (e.g., `mink` QP-IK on OpenArm, `FastLmIkSolver` / `TRAC-IK` on A1), collision models, trajectory parameterization/pacing, perception/grasp transforms, and hardware execution |
 | Inference lifecycle (`embodied_ops.inference`) | `InferenceEndpoint`, `InferenceProvider` / `ExternalEndpointProvider`, ownership-safe `ManagedInferenceLease` (independent resource rollback, borrowed-resource preservation, primary-exception preservation), `JointActionContract`, and strict stdlib `GraspGenHttpClient` | Model weights, SSH/systemd deployment profiles, policy wire transports (e.g., OpenPI WebSocket/MessagePack, OAP1), preprocessing, and action scaling |
 | Operator workflow & Panel (`embodied_ops.operator_panel`, `console`, `collection`, `task_registry`, `evaluation`) | CLI levels, check/dataset presentation, collection interaction & summaries, task catalogs, deterministic evaluation plans, versioned Panel schemas, run-scoped terminal/button input gates, and exclusive owned-process supervision | Available commands, readiness gates, workflow composition, Web 3D digital twin / Viser dashboards, and hardware decisions |
 | Foxglove presentation (`embodied_ops.foxglove`) | Robot-neutral Collection Console, strict per-layout topic/service state, and organization-layout API mechanics | Native messages/services, bridge lifecycle, concrete layout, URDF/sensors, network policy, and action authorization |
@@ -49,12 +49,12 @@ torque/velocity limits, and physical fault handling.
 - `GET /{role}.mjpg`: deduplicated, FPS-throttled `multipart/x-mixed-replace`.
 
 `HttpCameraReader` consumes `/snapshot/{role}.jpg` without opening hardware
-devices and reconstructs a conservative local timestamp
+devices, requires `X-Frame-Age-Ms` by default (`allow_missing_age_header=False`),
+and reconstructs a conservative local timestamp
 `monotonic_s = t_request_start - (X-Frame-Age-Ms / 1000)` so freshness checks
 stay valid across both localhost and LAN hops without sharing OS clock domains.
-By default (`allow_missing_age_header=True`), legacy servers omitting
-`X-Frame-Age-Ms` fall back to `t_request_start`; strict callers (such as
-Galaxea A1) set `allow_missing_age_header=False` to reject headerless snapshots.
+Wrap any reader with `FreshCameraReader(reader, max_age_s=...)` to enforce
+robot-specific age bounds uniformly across skills and snapshots.
 
 ### Canonical Skill HTTP & MCP surface
 Every robot using `SkillHttpServer` exposes the exact same discovery, health,

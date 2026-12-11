@@ -10,7 +10,7 @@ from .execution import (
     SkillClosedError,
     SkillExecutionGate,
 )
-from .http import DEFAULT_MAX_BODY_BYTES, RouteBinding, SkillHttpServer
+from .http import DEFAULT_MAX_BODY_BYTES, RouteBinding, SkillHttpServer, run_skill_http_server
 from .mcp import MCP_PROTOCOL_VERSION, SkillMcpBridge
 from .registry import (
     SkillAccess,
@@ -40,5 +40,6 @@ __all__ = [
     "SkillRegistry",
     "SkillResult",
     "SkillSpec",
+    "run_skill_http_server",
     "validate_finite_json",
 ]
