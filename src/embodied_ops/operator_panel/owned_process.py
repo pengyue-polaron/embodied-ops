@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import os
 import signal
 import subprocess
@@ -19,7 +18,7 @@ _POLL_INTERVAL_S = 0.05
 
 
 def owned_command(
-    command: Sequence[str], *, owner_pid: int
+    command: Sequence[str], *, owner_pid: int, interrupt_only: bool = False
 ) -> tuple[tuple[str, ...], dict[str, str]]:
     """Build the private supervisor argv and environment for a panel workflow."""
 
@@ -31,7 +30,7 @@ def owned_command(
     supervisor = str(Path(__file__).resolve())
     return (
         (sys.executable, supervisor, *normalized),
-        {OWNER_PID_ENV: str(owner_pid)},
+        {OWNER_PID_ENV: str(owner_pid), "EMBODIED_OPS_INTERRUPT_ONLY": str(int(interrupt_only))},
     )
 
 
@@ -40,6 +39,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not command:
         raise SystemExit("owned workflow command must not be empty")
     owner_pid = _owner_pid()
+    interrupt_only = os.environ.pop("EMBODIED_OPS_INTERRUPT_ONLY", "0") == "1"
     parent_lost = False
     interrupted = False
 
@@ -53,8 +53,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, request_parent_loss)
     signal.signal(signal.SIGINT, request_interrupt)
-    _install_linux_parent_death_signal()
-    if os.getppid() != owner_pid:
+    # Linux PDEATHSIG tracks the spawning thread, which may be a short-lived
+    # request handler. Check the owning process instead.
+    if os.getppid() != owner_pid or interrupted or parent_lost:
         return 125
 
     child = subprocess.Popen(command, start_new_session=True)
@@ -73,8 +74,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if interrupt_at is None:
                 _signal_process_group(child.pid, signal.SIGINT)
                 interrupt_at = now
-                terminate_at = now + _INTERRUPT_GRACE_S
-                kill_at = terminate_at + _TERMINATE_GRACE_S
+                if not interrupt_only:
+                    terminate_at = now + _INTERRUPT_GRACE_S
+                    kill_at = terminate_at + _TERMINATE_GRACE_S
             elif terminate_at is not None and now >= terminate_at:
                 _signal_process_group(child.pid, signal.SIGTERM)
                 terminate_at = None
@@ -93,16 +95,6 @@ def _owner_pid() -> int:
     if value <= 1:
         raise SystemExit(f"{OWNER_PID_ENV} must identify a live user process")
     return value
-
-
-def _install_linux_parent_death_signal() -> None:
-    if not sys.platform.startswith("linux"):
-        return
-    libc = ctypes.CDLL(None, use_errno=True)
-    result = libc.prctl(1, int(signal.SIGTERM), 0, 0, 0)
-    if result != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
 
 
 def _signal_process_group(pid: int, signum: signal.Signals) -> None:

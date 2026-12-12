@@ -52,9 +52,11 @@ application boundary with the exact current `(run_id, input_revision, action)`
 tuple. Each Runtime still owns its native mapping, access policy, service
 authorization, and network boundary.
 
-The supervisor owns the complete launched process group. If the panel server
-shuts down while a workflow is active, it stops that group before completing
-server shutdown.
+A stop request or loss of the panel process sends one SIGINT to the workflow
+group. The runtime owns parking and shutdown. If the wait expires, the panel
+reports `stopping` and keeps the workflow slot occupied until the child exits.
+Repeated requests do not send another signal. A stuck workflow can remain in
+this state indefinitely. Check the runtime before intervening manually.
 
 Consumers implement the `PanelAdapter` methods and pass the adapter to
 `serve_operator_panel(adapter, bind=..., port=...)`. Workflow forms,

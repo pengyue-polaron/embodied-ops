@@ -79,6 +79,7 @@ class WorkflowProcess:
             supervised_command, owner_environment = owned_command(
                 launch.command,
                 owner_pid=os.getpid(),
+                interrupt_only=True,
             )
             environment.update(owner_environment)
             process = subprocess.Popen(
@@ -168,7 +169,7 @@ class WorkflowProcess:
         self,
         *,
         run_id: str | None = None,
-        timeout_s: float = 12.0,
+        timeout_s: float | None = 12.0,
     ) -> dict[str, Any]:
         with self._lock:
             process = self._process
@@ -176,27 +177,33 @@ class WorkflowProcess:
                 return self._snapshot_locked()
             if run_id is not None and run_id != self._run_id:
                 raise RuntimeError("workflow run changed before stop was accepted")
-            self._logs.append("[PANEL] interrupt requested")
-            self._available_input = ()
-            self._input_phase = ""
-            self._input_detail = ""
-            self._input_revision += 1
-            self._stop_requested = True
-            self._revision += 1
-        try:
-            os.killpg(process.pid, signal.SIGINT)
-        except ProcessLookupError:
-            with self._lock:
-                return self._snapshot_locked()
+            if self._stop_requested:
+                if timeout_s is not None:
+                    return self._snapshot_locked()
+            else:
+                self._logs.append("[PANEL] interrupt requested")
+                self._available_input = ()
+                self._input_phase = ""
+                self._input_detail = ""
+                self._input_revision += 1
+                self._revision += 1
+                try:
+                    os.killpg(process.pid, signal.SIGINT)
+                    self._stop_requested = True
+                except ProcessLookupError:
+                    return self._snapshot_locked()
         try:
             process.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(
-                "workflow did not stop after SIGINT; run the repository cleanup "
-                "command before retrying"
-            ) from exc
+        except subprocess.TimeoutExpired:
+            with self._lock:
+                if self._process is process and process.poll() is None:
+                    self._logs.append("[PANEL] still stopping, waiting for runtime shutdown")
+                    self._revision += 1
+                return self._snapshot_locked()
         with self._lock:
-            self._finalize_locked(process.returncode)
+            # The reader may have reaped this run and a new one may already own the panel.
+            if self._process is process:
+                self._finalize_locked(process.returncode)
             return self._snapshot_locked()
 
     def snapshot(self) -> dict[str, Any]:
@@ -212,6 +219,8 @@ class WorkflowProcess:
                 if self._process is not process:
                     continue
                 if isinstance(event, InputEvent):
+                    if self._stop_requested or self._exit_code is not None:
+                        continue
                     unknown = tuple(
                         action_id
                         for action_id in event.actions
