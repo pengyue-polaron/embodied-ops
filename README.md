@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/embodied-ops/"><img alt="PyPI" src="https://img.shields.io/pypi/v/embodied-ops?style=flat-square&logo=pypi&logoColor=white&color=2E5F8A"></a>
+  <a href="https://pypi.org/project/embodied-ops/"><img alt="PyPI" src="https://img.shields.io/badge/PyPI-embodied--ops-2E5F8A?style=flat-square&logo=pypi&logoColor=white"></a>
   <a href="https://pypi.org/project/embodied-ops/"><img alt="Python Versions" src="https://img.shields.io/pypi/pyversions/embodied-ops?style=flat-square&logo=python&logoColor=white&color=334155"></a>
   <a href="docs/RUNTIME_STANDARD.md"><img alt="Runtime Standard" src="https://img.shields.io/badge/Docs-Runtime_Standard-0F766E?style=flat-square&logo=readthedocs&logoColor=white"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-475569?style=flat-square"></a>
@@ -96,7 +96,7 @@ Every runtime built on `embodied-ops[web]` runs the exact same packaged browser 
 | Guarded Skills and MCP | `embodied_ops.skills` | Single-source `SkillRegistry`, exclusive `SkillExecutionGate` with cancellation epochs, stdlib `SkillHttpServer`, and `SkillMcpBridge` with `run_skill_mcp_stdio` |
 | Runtime Contracts | `embodied_ops.runtime` | `ArmSpec`, `ArmSample`, `JointGroupSpec`, `JointGroupSample`, `RobotSnapshot`, `ThreadedCameraPreviewServer`, `CameraPreviewHttpServer`, and `HttpCameraReader` |
 | Inference and GraspGen | `embodied_ops.inference` | `InferenceEndpoint`, ownership-safe `ManagedInferenceLease`, `GraspGenHttpClient`, and pure-stdlib `GraspCandidate` transform, pre-grasp, and ranking primitives |
-| Collection and Datasets | `embodied_ops.collection`, `datasets`, `export_queue` | Interactive capture protocol, leading-stillness trimming, `AtomicLeRobotEpisode` staging and commit, `IdleExportWorker`, and LeRobot v3 to v2.1 conversion |
+| Collection and Datasets | `embodied_ops.collection`, `datasets`, `export_queue` | Interactive capture protocol, leading-stillness trimming, `AtomicLeRobotEpisode` staging and commit, `IdleExportWorker`, and LeRobot dataset conversion |
 | Operator Panel and Tasks | `embodied_ops.operator_panel`, `task_registry`, `evaluation` | Standardized workflow and posture form builders, process supervision, create-only task prompt registries, and deterministic evaluation plans |
 | Teleoperation Primitives | `embodied_ops.teleop` | Source-neutral Cartesian targets, `CartesianClutchMapper`, `CartesianTargetGuard`, and optional ZeroMQ transport |
 
@@ -110,7 +110,7 @@ python -m pip install embodied-ops
 # Unified Web Workspace server and React UI
 python -m pip install "embodied-ops[web]"
 
-# LeRobot v3 atomic dataset writer and v2.1 exporter
+# Atomic episode writes and LeRobot dataset conversion
 python -m pip install "embodied-ops[lerobot-dataset]"
 
 # Hugging Face artifact publishing and retrieval
