@@ -9,6 +9,10 @@
   navigation, active-state underlines, hidden scrollbars, and automatic active
   tab centering while preserving the desktop segmented control.
 
+## 0.15.2
+
+- Workflow supervisors default to a single interrupt. Timed escalation requires explicit opt-in for disposable workers.
+
 ## 0.15.1
 
 - The Operator Panel sends a single interrupt on stop or loss of the panel process. It leaves parking and shutdown to the runtime, even after the previous 8 and 10 second deadlines.
