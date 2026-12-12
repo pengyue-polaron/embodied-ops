@@ -5,10 +5,10 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/embodied-ops/">PyPI</a> &nbsp;·&nbsp;
-  <a href="docs/RUNTIME_STANDARD.md">Runtime Standard</a> &nbsp;·&nbsp;
-  <a href="docs/ARCHITECTURE.md">Architecture</a> &nbsp;·&nbsp;
-  <a href="LICENSE">Apache-2.0</a>
+  <a href="https://pypi.org/project/embodied-ops/"><img alt="PyPI" src="https://img.shields.io/pypi/v/embodied-ops?style=flat-square&logo=pypi&logoColor=white&color=2E5F8A"></a>
+  <a href="https://pypi.org/project/embodied-ops/"><img alt="Python Versions" src="https://img.shields.io/pypi/pyversions/embodied-ops?style=flat-square&logo=python&logoColor=white&color=334155"></a>
+  <a href="docs/RUNTIME_STANDARD.md"><img alt="Runtime Standard" src="https://img.shields.io/badge/Docs-Runtime_Standard-0F766E?style=flat-square&logo=readthedocs&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-475569?style=flat-square"></a>
 </p>
 
 <p align="center">
