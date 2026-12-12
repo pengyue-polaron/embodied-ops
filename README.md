@@ -1,7 +1,7 @@
 <h1 align="center">embodied-ops</h1>
 
 <p align="center">
-  Hardware-independent operational core and runtime design standard for embodied AI systems.
+  One workspace for robot teleoperation, data collection, and policy evaluation.
 </p>
 
 <p align="center">
@@ -12,10 +12,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/architecture_overview.png" alt="Two-layer architecture separating embodied-ops operational workflows from thin native zero-ROS robot runtimes" width="96%">
+  <img src="docs/assets/architecture_overview.svg" alt="Browser, HTTP, MCP and CLI clients share embodied-ops workflows across OpenArm, Galaxea A1 and Unitree G1 runtimes" width="100%">
 </p>
 
-`embodied-ops` is the shared operational foundation behind **OpenArm Runtime**, **Galaxea A1 Runtime**, and **Unitree G1 Runtime**. It packages the workflows, browser UI, dataset pipelines, and guarded skill interfaces that repeat across robots so every hardware repository stays thin and focused on physical control. The core package uses only the Python standard library with zero mandatory runtime dependencies.
+Each robot runs its own control loop. `embodied-ops` gives all three the same tools to preview cameras, record demonstrations, export LeRobot datasets, and run guarded skills. The core uses only the Python standard library.
 
 ## Supported Robot Runtimes
 
@@ -28,7 +28,7 @@
       <br>
       <strong><a href="https://github.com/pengyue-polaron/openarm-runtime">OpenArm Runtime</a></strong>
       <br>
-      <sub>Bimanual 7-DoF · C++17 150 Hz SocketCAN FD · KDL Dynamics · Inline Wrist F/T · D405 & Fin-Ray Kits</sub>
+      <sub>Two 7-DoF arms with wrist force sensing</sub>
     </td>
     <td width="33.3%" align="center" valign="top">
       <a href="https://github.com/pengyue-polaron/galaxea-a1-runtime">
@@ -37,36 +37,28 @@
       <br>
       <strong><a href="https://github.com/pengyue-polaron/galaxea-a1-runtime">Galaxea A1 Runtime</a></strong>
       <br>
-      <sub>6-DoF Arm · C++17 500 Hz USB-CDC · A1 OptControl DOB · FastLmIkSolver · SO-101 Leader & GraspGenX</sub>
+      <sub>6-DoF arm with an SO-101 leader</sub>
     </td>
     <td width="33.3%" align="center" valign="top">
       <a href="https://github.com/pengyue-polaron/unitree-g1-runtime">
-        <img src="docs/assets/robots/unitree_g1_thumb.webp" alt="Unitree G1 humanoid QP-IK bimanual kinematics" width="100%">
+        <img src="docs/assets/robots/unitree_g1_thumb.webp" alt="Unitree G1 model with both Dex3-1 hands extended" width="100%">
       </a>
       <br>
       <strong><a href="https://github.com/pengyue-polaron/unitree-g1-runtime">Unitree G1 Runtime</a></strong>
       <br>
-      <sub>29-DoF + Dex3-1 Hands · 250 Hz CycloneDDS · Mink Humanoid QP-IK · C2 Tracker · Bare-Hand XR</sub>
+      <sub>G1-29 with Dex3-1 hands and XR tracking</sub>
     </td>
   </tr>
 </table>
 
 ## Design Philosophy
 
-Embodied AI experiments follow the same lifecycle across very different robot morphologies. Teams collect demonstrations, validate and export datasets, deploy policies or grasp models, inspect live cameras and joint signals, and expose safe skills to operators and AI agents. Rebuilding the web console, dataset queue, camera preview server, or MCP bridge for every new arm or humanoid creates drift and long-term maintenance drag.
+**Ready**, **Park**, and **Reset** have the same meaning across stations. The motion behind each command depends on the robot. For example, the workspace can request **Ready**, but only the runtime knows how to move its arms into the working pose.
 
-`embodied-ops` draws a clean boundary between two layers:
+- **The runtime controls the hardware.** It owns drivers, calibration, kinematics, collision checks, and physical limits.
+- **`embodied-ops` coordinates the work.** It serves the browser workspace, routes skill requests, manages inference leases, and queues dataset exports.
 
-1. **Physical authority belongs to the Runtime.** Each robot runtime owns its real-time motor control loop, hardware drivers, kinematics, inverse kinematics, collision envelopes, calibration, and physical safety limits.
-2. **Operational workflows belong to `embodied-ops`.** Everything above the actuator boundary lives here: the unified Web Workspace and 3D viewer shell, camera preview transport, guarded skill execution and MCP stdio bridge, LeRobot dataset recording and background export, inference leases, and pure-stdlib GraspGen pose primitives.
-
-Five engineering principles guide `embodied-ops` and every runtime built on top of it:
-
-- **Plain, minimal abstractions.** The cleanest abstraction is always the simplest one. Share real operational mechanics that repeat across platforms, and never force distinct hardware morphologies into an awkward common denominator.
-- **Unified operator semantics.** Every robot speaks the same operational language. Lifecycle actions such as **Ready**, **Park**, and **Reset** keep uniform names and expectations across platforms, while each runtime implements the exact physical posture and trajectory suited to its mechanics.
-- **Avoid ROS by default.** Heavy middleware stacks tied to specific Ubuntu releases slow iteration and introduce fragile environment dependencies. Modern runtimes talk directly to hardware over native C++, SocketCAN, USB, or lightweight DDS and expose clean HTTP and MCP interfaces to humans and agents.
-- **Beat official baselines.** Factory controllers and vendor demo scripts are rarely tuned for real-world manipulation. Every runtime measures, calibrates, and tunes its control loop, kinematics, and teleoperation ergonomics until it clearly outperforms the official stack.
-- **No defensive over-engineering.** Write direct, readable code that solves real hardware and operational failure modes. Skip speculative guard towers, bloated compatibility shims, and unnecessary indirection.
+We share code when a workflow repeats across robots. Each runtime keeps its native hardware interface where possible, adds checks for observed failure modes, and measures control changes against the vendor baseline. The [architecture guide](docs/ARCHITECTURE.md) lists which layer owns each operation.
 
 > [!NOTE]
 > Building or auditing a new robot runtime? Read the complete engineering checklist in [`docs/RUNTIME_STANDARD.md`](docs/RUNTIME_STANDARD.md).
