@@ -21,7 +21,12 @@ export async function json<T>(path: string, options?: { values?: object; signal?
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new Error(data?.error || `Request failed (${response.status}).`)
+    const { reason, detail, error } = data ?? {}
+    const message = [reason || error, detail]
+      .filter(Boolean)
+      .map((part) => typeof part === "string" ? part : JSON.stringify(part))
+      .join(" · ")
+    throw Object.assign(new Error(message || `Request failed (${response.status}).`), { reason, detail })
   }
   return response.json() as Promise<T>
 }

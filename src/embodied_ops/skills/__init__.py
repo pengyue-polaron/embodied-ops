@@ -10,6 +10,17 @@ from .execution import (
     SkillClosedError,
     SkillExecutionGate,
 )
+from .grasp import (
+    execute_grasp_spec,
+    grasp_health_spec,
+    grasp_infer_spec,
+    parse_bbox_xyxy,
+    parse_execute_grasp,
+    parse_grasp_health,
+    parse_grasp_infer,
+    parse_plan_grasp,
+    plan_grasp_spec,
+)
 from .http import DEFAULT_MAX_BODY_BYTES, RouteBinding, SkillHttpServer, run_skill_http_server
 from .mcp import MCP_PROTOCOL_VERSION, SkillMcpBridge, run_skill_mcp_stdio
 from .registry import (
@@ -40,6 +51,15 @@ __all__ = [
     "SkillRegistry",
     "SkillResult",
     "SkillSpec",
+    "execute_grasp_spec",
+    "grasp_health_spec",
+    "grasp_infer_spec",
+    "parse_bbox_xyxy",
+    "parse_execute_grasp",
+    "parse_grasp_health",
+    "parse_grasp_infer",
+    "parse_plan_grasp",
+    "plan_grasp_spec",
     "run_skill_http_server",
     "run_skill_mcp_stdio",
     "validate_finite_json",

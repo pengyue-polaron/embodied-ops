@@ -135,6 +135,31 @@ class GraspCandidate:
     width_m: float | None = None
     frame: str = "camera"
     metadata: dict[str, Any] = field(default_factory=dict)
+    candidate_id: str | None = None
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: dict[str, Any],
+        *,
+        default_id: str | None = None,
+        default_frame: str = "camera",
+    ) -> GraspCandidate:
+        """Read a candidate from a runtime or GraspGen-X response."""
+        position = data["position_m"] if "position_m" in data else data["position"]
+        x, y, z = map(float, position)
+        if not all(math.isfinite(v) for v in (x, y, z)):
+            raise ValueError("position_m must be finite")
+        width = data.get("width_m")
+        return cls(
+            position_m=(x, y, z),
+            quat_wxyz=_normalize_quat_wxyz(data["quat_wxyz"]),
+            score=float(data["score"]),
+            width_m=None if width is None else float(width),
+            frame=data.get("frame", default_frame),
+            metadata=dict(data.get("metadata", {})),
+            candidate_id=data.get("candidate_id") or default_id,
+        )
 
     @classmethod
     def from_matrix(
@@ -145,6 +170,7 @@ class GraspCandidate:
         width_m: float | None = None,
         frame: str = "camera",
         metadata: dict[str, Any] | None = None,
+        candidate_id: str | None = None,
     ) -> GraspCandidate:
         pos, quat = matrix_to_pose(matrix)
         return cls(
@@ -154,6 +180,7 @@ class GraspCandidate:
             width_m=None if width_m is None else float(width_m),
             frame=frame,
             metadata=dict(metadata or {}),
+            candidate_id=candidate_id,
         )
 
     def transformed(
@@ -170,6 +197,7 @@ class GraspCandidate:
             width_m=self.width_m,
             frame=frame,
             metadata=dict(self.metadata),
+            candidate_id=self.candidate_id,
         )
 
     def pre_grasp(
@@ -187,6 +215,7 @@ class GraspCandidate:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "candidate_id": self.candidate_id,
             "position_m": [round(v, 5) for v in self.position_m],
             "quat_wxyz": [round(v, 6) for v in self.quat_wxyz],
             "score": round(self.score, 5),

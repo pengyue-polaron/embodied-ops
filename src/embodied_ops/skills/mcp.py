@@ -355,6 +355,11 @@ class SkillMcpBridge:
                 expected_local_epoch=expected_local_epoch,
             )
             is_error = not bool(result.get("ok", True))
+            image = result.get("image_jpeg_b64")
+            content = []
+            if isinstance(image, str) and image:
+                content.append({"type": "image", "data": image, "mimeType": "image/jpeg"})
+                result = {k: v for k, v in result.items() if k != "image_jpeg_b64"}
             try:
                 text = json.dumps(result, ensure_ascii=False, allow_nan=False)
             except (TypeError, ValueError) as exc:
@@ -367,7 +372,7 @@ class SkillMcpBridge:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": text}],
+                    "content": [*content, {"type": "text", "text": text}],
                     "isError": is_error,
                 },
             }

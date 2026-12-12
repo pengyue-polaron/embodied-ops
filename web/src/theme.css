@@ -637,6 +637,21 @@
 .runtime-alert-body svg { color: var(--destructive); flex: 0 0 auto; margin-top: 2px; }
 
 .skills-page { display: grid; gap: 12px; }
+.skill-image {
+  position: relative;
+  justify-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.skill-image img { display: block; max-height: 45vh; }
+.skill-image span {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #0009;
+  background: color-mix(in srgb, var(--signal-1) 18%, transparent);
+}
 .skills-toolbar {
   display: flex;
   flex-wrap: wrap;

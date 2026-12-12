@@ -69,3 +69,25 @@ Every runtime repository README should follow the same five-section flow so read
 5. **Research, Dependencies, and Quick Start**: Papers or projects built on this runtime when applicable, exact dependency relationship with `embodied-ops`, and concise setup and launch commands.
 
 Write documentation in clear, natural prose. Avoid dumping dense strings of numbers in narrative paragraphs, avoid cluttering sentences with stacked parentheses, and avoid chaining em-dashes. Let tables, code blocks, and figures carry structured data while the text stays easy to read.
+
+## 8. GraspGen-X skill contract
+
+Use `observe_scene(for_grasp=true)` → `plan_grasp` → `execute_grasp`. Register the shared specs and parsers from `embodied_ops.skills`.
+
+| Skill | Access | Contract |
+| --- | --- | --- |
+| `observe_scene(for_grasp=true)` | read | Return an opaque `frame_id` and `image_jpeg_b64`. MCP sends the JPEG as image content alongside JSON metadata. |
+| `plan_grasp(frame_id, bbox_xyxy)` | read | Check feasibility and return a `plan_id` without motion. Only multi-arm runtimes advertise an optional `side`. |
+| `execute_grasp(plan_id)` | mutate | Execute the stored plan through the motion gate. Report `grasp_held` as `true` for confirmed hold, `false` for confirmed empty, or `null` when unknown. |
+| `grasp_infer(frame_id, bbox_xyxy, topk=24)` | read, optional | Return ranked grasp candidates for inspection. |
+| `grasp_health()` | read, optional | Return `ok`, `ready`, `model`, `gripper`, and `backend`. |
+
+`bbox_xyxy` is a nonempty rectangle `[x0, y0, x1, y1]` in integer pixel coordinates of the original JPEG. The origin is top left, x increases rightward and y downward. The box includes pixels with `x0 <= x < x1` and `y0 <= y < y1`. The full image is `[0, 0, width, height]`.
+
+The robot owns the captured RGB-D frames, calibration, coordinate transforms and plans. It checks bounds and freshness and rejects unknown or stale IDs. Clients pass IDs and pixel coordinates. A candidate's `frame` names its coordinate system, distinct from the observation's `frame_id`.
+
+A canonical `GraspCandidate` uses metres and a scalar-first unit quaternion. Both `candidate_id` and `width_m` may be `null`.
+
+```json
+{"candidate_id":"g1","position_m":[0.1,0.0,0.5],"quat_wxyz":[1,0,0,0],"score":0.93,"width_m":0.04,"frame":"camera","metadata":{}}
+```

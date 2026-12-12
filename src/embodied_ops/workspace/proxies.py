@@ -43,7 +43,7 @@ def mount_skill_proxy(
     control_enabled: bool = True,
     prefix: str = "/api/skills",
     read_timeout_s: float = 3.0,
-    write_timeout_s: float = 30.0,
+    write_timeout_s: float = 120.0,
 ) -> None:
     """Proxy unified ``/api/skills/*`` calls to a local ``SkillHttpServer``."""
     ensure_http_client(app)

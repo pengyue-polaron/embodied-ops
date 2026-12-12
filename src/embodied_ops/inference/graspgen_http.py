@@ -11,7 +11,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from ..skills.registry import validate_finite_json
+from ..skills import parse_bbox_xyxy, validate_finite_json
 
 
 class GraspGenHttpError(RuntimeError):
@@ -130,6 +130,10 @@ class GraspGenHttpClient:
     def health(self, *, timeout_s: float = 5.0) -> dict[str, Any]:
         return self._request("GET", "/health", timeout_s=timeout_s)
 
+    def infer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Submit a GraspGen-X inference payload unchanged."""
+        return self._request("POST", "/infer", payload)
+
     def infer_from_depth_b64(
         self,
         *,
@@ -150,14 +154,7 @@ class GraspGenHttpClient:
             raise ValueError("depth_mm_b64 must be non-empty base64 text")
         if height <= 0 or width <= 0:
             raise ValueError("height and width must be positive integers")
-        bbox_list: list[int] | None = None
-        if bbox_xyxy is not None:
-            if len(bbox_xyxy) != 4:
-                raise ValueError("bbox_xyxy must contain 4 integers")
-            bbox_list = [int(v) for v in bbox_xyxy]
-        return self._request(
-            "POST",
-            "/infer",
+        return self.infer(
             {
                 "depth_mm_b64": depth_mm_b64,
                 "height": int(height),
@@ -166,7 +163,7 @@ class GraspGenHttpClient:
                 "fy": _require_finite(fy, "fy"),
                 "cx": _require_finite(cx, "cx"),
                 "cy": _require_finite(cy, "cy"),
-                "bbox_xyxy": bbox_list,
+                "bbox_xyxy": None if bbox_xyxy is None else list(parse_bbox_xyxy(bbox_xyxy)),
                 "frame": camera_role,
                 "num_grasps": int(num_grasps),
                 "topk": int(topk),
@@ -174,7 +171,7 @@ class GraspGenHttpClient:
             },
         )
 
-    def infer_from_pointcloud(
+    def infer_pointclouds(
         self,
         object_pc: Sequence[Sequence[Any]],
         scene_pc: Sequence[Sequence[Any]] | None = None,
@@ -196,4 +193,4 @@ class GraspGenHttpClient:
         }
         if scene_pc is not None and len(scene_pc) > 0:
             payload["scene_pc"] = _normalize_points(scene_pc, "scene_pc")
-        return self._request("POST", "/infer", payload)
+        return self.infer(payload)

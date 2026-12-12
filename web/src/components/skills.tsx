@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { ArrowRight, Home, OctagonX, ParkingCircle, Play, RefreshCw, Video } from "lucide-react"
 import { CameraPipStrip } from "@/components/camera-pip"
 import { FormMessage, Status, type Confirm } from "@/components/feedback"
+import { SkillImage, type Bbox } from "@/components/skill-image"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -25,6 +26,26 @@ type SkillHealth = {
   live?: boolean
   gate?: { state: string; busy: boolean; active_skill: string | null }
   error?: string
+}
+
+type GraspTarget = { frame_id: string; bbox_xyxy: Bbox }
+type SkillResponse = { text: string; jpeg?: string; frameId?: string }
+
+function takesGraspTarget(skill: SkillSpecItem) {
+  return skill.name === "plan_grasp" || skill.name === "grasp_infer"
+}
+
+function parseJsonArgs(text: string): Record<string, unknown> {
+  let parsed
+  try {
+    parsed = JSON.parse(text || "{}")
+  } catch {
+    throw new Error("Arguments must be valid JSON.")
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Arguments must be a JSON object.")
+  }
+  return parsed
 }
 
 type JsonSchemaProp = {
@@ -162,14 +183,17 @@ export default function Skills({
   const [formDraft, setFormDraft] = useState<Record<string, string | boolean>>({})
   const [extraArgs, setExtraArgs] = useState<Record<string, unknown>>({})
   const [argsText, setArgsText] = useState("{}")
-  const [lastResult, setLastResult] = useState<string>("")
+  const [lastResult, setLastResult] = useState<SkillResponse>()
+  const [target, setTarget] = useState<GraspTarget>()
   const [showCameras, setShowCameras] = useState(false)
   const command = useCommand()
+  const stop = useCommand()
   const hasCameras =
     (capabilities.cameras && capabilities.cameras.length > 0) ||
     Object.keys(telemetry?.cameras ?? {}).length > 0
 
   const skills = catalog?.skills ?? []
+  const graspSkills = skills.filter(takesGraspTarget)
   const activeWf = normalizeWorkflow(telemetry?.workflow)
   const skillStarting = !!(
     activeWf?.available &&
@@ -187,8 +211,9 @@ export default function Skills({
   const required = schemaRequired(selected)
   const hasSchemaForm = props.length > 0
 
-  function applySkillDefaults(skill: SkillSpecItem) {
+  function applySkillDefaults(skill: SkillSpecItem, region?: GraspTarget) {
     const defaults = buildDefaults(skill)
+    if (takesGraspTarget(skill)) Object.assign(defaults, region)
     setArgsText(JSON.stringify(defaults, null, 2))
     setFormDraft(objectToFormDraft(skill, defaults))
     setExtraArgs({})
@@ -205,7 +230,26 @@ export default function Skills({
 
   function selectSkill(skill: SkillSpecItem) {
     setSelectedName(skill.name)
-    applySkillDefaults(skill)
+    applySkillDefaults(skill, target)
+  }
+
+  function selectRegion(bbox_xyxy: Bbox) {
+    if (!lastResult?.frameId) return
+    const region = { frame_id: lastResult.frameId, bbox_xyxy }
+    if (selected && takesGraspTarget(selected)) {
+      if (inputMode === "json") {
+        try {
+          setArgsText(JSON.stringify({ ...parseJsonArgs(argsText), ...region }, null, 2))
+        } catch {
+          command.setMessage({ text: "Fix the JSON before selecting a region.", error: true })
+          return
+        }
+      } else {
+        setFormDraft({ ...formDraft, frame_id: region.frame_id, bbox_xyxy: JSON.stringify(bbox_xyxy) })
+      }
+      command.setMessage(undefined)
+    }
+    setTarget(region)
   }
 
   function switchMode(next: "form" | "json") {
@@ -224,11 +268,7 @@ export default function Skills({
       }
     } else {
       try {
-        const parsed = JSON.parse(argsText || "{}")
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("Arguments must be a JSON object before switching to Form.")
-        }
-        const record = parsed as Record<string, unknown>
+        const record = parseJsonArgs(argsText)
         const knownKeys = new Set(schemaProperties(selected).map(([k]) => k))
         const preserved: Record<string, unknown> = {}
         for (const [k, v] of Object.entries(record)) {
@@ -258,11 +298,17 @@ export default function Skills({
     ) {
       return
     }
-    const res = await json<Record<string, unknown>>("/api/skills/invoke", {
+    stop.setMessage(undefined)
+    const { image_jpeg_b64, ...result } = await json<Record<string, unknown>>("/api/skills/invoke", {
       values: { skill: skillName, arguments: args },
-      timeoutMs: 30000,
+      timeoutMs: 120_000,
     })
-    setLastResult(JSON.stringify(res, null, 2))
+    if (image_jpeg_b64 || skillName === "observe_scene" || access === "mutate") setTarget(undefined)
+    setLastResult({
+      text: JSON.stringify(result, null, 2),
+      jpeg: typeof image_jpeg_b64 === "string" ? image_jpeg_b64 : undefined,
+      frameId: typeof result.frame_id === "string" ? result.frame_id : undefined,
+    })
   }
 
   function handleRunSelected() {
@@ -273,25 +319,18 @@ export default function Skills({
         parsed = formDraftToObject(selected, formDraft, extraArgs)
         setArgsText(JSON.stringify(parsed, null, 2))
       } else {
-        try {
-          parsed = JSON.parse(argsText || "{}")
-        } catch {
-          throw new Error("Arguments must be valid JSON.")
-        }
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("Arguments must be a JSON object.")
-        }
+        parsed = parseJsonArgs(argsText)
       }
       await invokeSkill(selected.name, parsed, selected.access)
     })
   }
 
   function handleStop() {
-    void command.run(async () => {
+    void stop.run(async () => {
       const res = await json<Record<string, unknown>>("/api/skills/stop", {
         values: { reason: "workspace_stop" },
       })
-      setLastResult(JSON.stringify(res, null, 2))
+      stop.setMessage({ text: res.was_active === false ? "No active skill." : "Stop requested." })
     })
   }
 
@@ -349,8 +388,9 @@ export default function Skills({
           )}
           <Button
             variant="destructive"
+            className="dark:bg-destructive"
             size="sm"
-            disabled={!online || command.pending}
+            disabled={stop.pending || (!online && !command.pending)}
             onClick={handleStop}
           >
             <OctagonX size={14} />STOP
@@ -358,6 +398,7 @@ export default function Skills({
         </div>
       </div>
 
+      <FormMessage message={stop.message} />
       {showCameras && (
         <CameraPipStrip
           capabilities={capabilities}
@@ -501,7 +542,7 @@ export default function Skills({
                                 id={`skill-arg-${key}`}
                                 value={String(val ?? "")}
                                 onChange={(e) =>
-                                  setFormDraft((prev) => ({ ...prev, [key]: e.currentTarget.value }))
+                                  setFormDraft({ ...formDraft, [key]: e.currentTarget.value })
                                 }
                               >
                                 {(!isReq || String(val ?? "") === "") && (
@@ -534,7 +575,7 @@ export default function Skills({
                                 }
                                 value={String(val ?? "")}
                                 onChange={(e) =>
-                                  setFormDraft((prev) => ({ ...prev, [key]: e.currentTarget.value }))
+                                  setFormDraft({ ...formDraft, [key]: e.currentTarget.value })
                                 }
                               />
                             )}
@@ -566,7 +607,10 @@ export default function Skills({
                       variant="ghost"
                       size="sm"
                       disabled={command.pending}
-                      onClick={() => applySkillDefaults(selected)}
+                      onClick={() => {
+                        if (takesGraspTarget(selected)) setTarget(undefined)
+                        applySkillDefaults(selected)
+                      }}
                     >
                       <RefreshCw size={14} />Reset defaults
                     </Button>
@@ -581,8 +625,30 @@ export default function Skills({
                 <header className="section-heading">
                   <h2>Last response</h2>
                 </header>
-                <div className="section-body">
-                  <pre className="log-view">{lastResult}</pre>
+                <div className="section-body grid gap-2">
+                  {lastResult.jpeg && (
+                    <SkillImage
+                      key={lastResult.frameId}
+                      jpeg={lastResult.jpeg}
+                      bbox={target?.bbox_xyxy}
+                      onSelect={lastResult.frameId && graspSkills.length ? selectRegion : undefined}
+                    />
+                  )}
+                  {lastResult.jpeg && lastResult.frameId && graspSkills.length > 0 && (
+                    <div className="row flex-wrap text-xs muted">
+                      {target ? (
+                        <>
+                          <code>{JSON.stringify(target.bbox_xyxy)}</code>
+                          {graspSkills.filter((skill) => skill !== selected).map((skill) => (
+                            <Button key={skill.name} variant="ghost" size="sm" onClick={() => selectSkill(skill)}>
+                              <ArrowRight size={13} />{skill.name}
+                            </Button>
+                          ))}
+                        </>
+                      ) : "Drag a box to fill the grasp arguments."}
+                    </div>
+                  )}
+                  <pre className="log-view">{lastResult.text}</pre>
                 </div>
               </section>
             )}
