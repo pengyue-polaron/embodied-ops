@@ -18,9 +18,9 @@ _POLL_INTERVAL_S = 0.05
 
 
 def owned_command(
-    command: Sequence[str], *, owner_pid: int, interrupt_only: bool = False
+    command: Sequence[str], *, owner_pid: int, interrupt_only: bool = True
 ) -> tuple[tuple[str, ...], dict[str, str]]:
-    """Build the private supervisor argv and environment for a panel workflow."""
+    """Escalation is opt-in for disposable workers that own no robot hardware."""
 
     normalized = tuple(str(item) for item in command)
     if not normalized:
@@ -39,7 +39,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not command:
         raise SystemExit("owned workflow command must not be empty")
     owner_pid = _owner_pid()
-    interrupt_only = os.environ.pop("EMBODIED_OPS_INTERRUPT_ONLY", "0") == "1"
+    interrupt_only = os.environ.pop("EMBODIED_OPS_INTERRUPT_ONLY", "1") != "0"
     parent_lost = False
     interrupted = False
 

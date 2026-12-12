@@ -57,3 +57,12 @@ while not Path("exit").exists() and time.monotonic() < deadline:
         (tmp_path / "exit").touch()
         wait_for(lambda: not panel.snapshot()["active"])
     assert panel.snapshot()["exit_code"] == 0
+
+
+def test_escalation_requires_explicit_opt_in():
+    from embodied_ops.operator_panel.owned_process import owned_command
+
+    _, default = owned_command(("worker",), owner_pid=os.getpid())
+    _, disposable = owned_command(("worker",), owner_pid=os.getpid(), interrupt_only=False)
+    assert default["EMBODIED_OPS_INTERRUPT_ONLY"] == "1"
+    assert disposable["EMBODIED_OPS_INTERRUPT_ONLY"] == "0"
