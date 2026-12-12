@@ -415,7 +415,10 @@ class SkillMcpBridge:
                         {
                             "jsonrpc": "2.0",
                             "id": None,
-                            "error": {"code": -32600, "message": "Request id must be string or integer"},
+                            "error": {
+                                "code": -32600,
+                                "message": "Request id must be string or integer",
+                            },
                         }
                     )
                     continue
@@ -439,7 +442,9 @@ class SkillMcpBridge:
                     "notifications/initialized",
                 )
                 track_call_id = (
-                    req_id if method == "tools/call" and not is_stop and req_id is not None else None
+                    req_id
+                    if method == "tools/call" and not is_stop and req_id is not None
+                    else None
                 )
 
                 if is_stop:

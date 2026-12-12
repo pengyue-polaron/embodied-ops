@@ -124,18 +124,10 @@ def raw_recordings(root: Path) -> list[tuple[Path, dict[str, Any]]]:
         return []
     found: list[tuple[Path, dict[str, Any]]] = []
     for experiment in sorted(root.iterdir()):
-        if (
-            experiment.name.startswith(".")
-            or experiment.is_symlink()
-            or not experiment.is_dir()
-        ):
+        if experiment.name.startswith(".") or experiment.is_symlink() or not experiment.is_dir():
             continue
         for recording in sorted(experiment.iterdir()):
-            if (
-                recording.name.startswith(".")
-                or recording.is_symlink()
-                or not recording.is_dir()
-            ):
+            if recording.name.startswith(".") or recording.is_symlink() or not recording.is_dir():
                 continue
             manifest = load_recording_manifest(recording)
             if manifest is not None:
@@ -177,9 +169,7 @@ def enqueue_saved_recording(data_root: Path, recording: Path) -> None:
     root = recordings_root(data_root).resolve()
     recording = Path(recording).resolve(strict=True)
     if recording.parent.parent != root:
-        raise ValueError(
-            "queued recording must be inside the configured raw recordings directory"
-        )
+        raise ValueError("queued recording must be inside the configured raw recordings directory")
     manifest = json.loads((recording / MANIFEST_NAME).read_text(encoding="utf-8"))
     if (
         manifest.get("bag_id") != recording.name
@@ -188,7 +178,9 @@ def enqueue_saved_recording(data_root: Path, recording: Path) -> None:
         or manifest.get("disposition") != "save"
         or type(manifest.get("end_ns")) is not int
     ):
-        raise ValueError("only finalized, operator-saved recordings with valid end_ns can be queued")
+        raise ValueError(
+            "only finalized, operator-saved recordings with valid end_ns can be queued"
+        )
     result_path = export_result_path(data_root, recording.name)
     if result_path.is_file():
         try:
@@ -248,8 +240,7 @@ def export_overview_multi(data_roots: tuple[Path, ...] | list[Path]) -> dict[str
                 )
     return {
         "pending": sum(
-            not export_result_path(root, path.name).is_file()
-            for root, path, _ in all_entries
+            not export_result_path(root, path.name).is_file() for root, path, _ in all_entries
         ),
         "latest": latest,
     }

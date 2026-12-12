@@ -144,11 +144,7 @@ class ThreadedCameraPreviewServer:
         resolved = self._role_aliases.get(role, role)
         with self._lock:
             state = self._streams.get(resolved)
-            if (
-                state is None
-                or state.jpeg is None
-                or state.source_monotonic_s is None
-            ):
+            if state is None or state.jpeg is None or state.source_monotonic_s is None:
                 return None
             return CameraFrame(
                 role=role,
@@ -193,9 +189,7 @@ class ThreadedCameraPreviewServer:
                     if encoder_thread.ident is not None:
                         encoder_thread.join(timeout=2.0)
                     self._http = None
-                    self._encoder_thread = (
-                        encoder_thread if encoder_thread.is_alive() else None
-                    )
+                    self._encoder_thread = encoder_thread if encoder_thread.is_alive() else None
                 raise
             self._http = http_server
             self._encoder_thread = encoder_thread
@@ -204,9 +198,7 @@ class ThreadedCameraPreviewServer:
         with self._lifecycle_lock:
             http_server = self._http
             encoder_thread = self._encoder_thread
-            if http_server is None and (
-                encoder_thread is None or not encoder_thread.is_alive()
-            ):
+            if http_server is None and (encoder_thread is None or not encoder_thread.is_alive()):
                 return
             self._stop.set()
             http_err: BaseException | None = None
@@ -226,9 +218,7 @@ class ThreadedCameraPreviewServer:
             if http_err is not None:
                 raise http_err
             if enc_alive and encoder_thread is not None:
-                raise RuntimeError(
-                    f"camera preview threads did not stop: {[encoder_thread.name]}"
-                )
+                raise RuntimeError(f"camera preview threads did not stop: {[encoder_thread.name]}")
 
     def health(self) -> dict[str, Any]:
         streams: dict[str, Any] = {}
@@ -255,8 +245,7 @@ class ThreadedCameraPreviewServer:
                     entry.update(self._extra_stream_health(role, state))
                 streams[role] = entry
         ok = all(
-            item["ready"] and item["fresh"] and item["error"] is None
-            for item in streams.values()
+            item["ready"] and item["fresh"] and item["error"] is None for item in streams.values()
         )
         payload: dict[str, Any] = {"ok": ok, "streams": streams}
         if self._post_health is not None:
@@ -269,9 +258,7 @@ class ThreadedCameraPreviewServer:
             started = self._monotonic()
             updated = False
             with self._lock:
-                last_seqs = {
-                    role: state.last_source_seq for role, state in self._streams.items()
-                }
+                last_seqs = {role: state.last_source_seq for role, state in self._streams.items()}
             try:
                 updates = self._poll_streams(last_seqs)
             except Exception as exc:

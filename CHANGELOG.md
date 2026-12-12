@@ -9,6 +9,13 @@
   navigation, active-state underlines, hidden scrollbars, and automatic active
   tab centering while preserving the desktop segmented control.
 
+## 0.15.1
+
+- The Operator Panel sends a single interrupt on stop or loss of the panel process. It leaves parking and shutdown to the runtime, even after the previous 8 and 10 second deadlines.
+- The panel keeps slow workflows in `stopping` and retains their slot until they exit. Repeated stop requests do not escalate. A stuck workflow may need manual attention.
+- Prevent a finished run from overwriting the next run's status. Keep input closed during shutdown.
+- Refresh the architecture diagram and robot examples in the README.
+
 ## 0.10.3
 
 - Add a source-neutral retry-recording-stage command for transactional

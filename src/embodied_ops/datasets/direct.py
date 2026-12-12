@@ -40,9 +40,7 @@ def validate_no_transaction_leftovers(target_root: Path) -> None:
         f".{target_root.name}.staging-",
         f".{target_root.name}.backup-",
     )
-    leftovers = sorted(
-        path.name for path in parent.iterdir() if path.name.startswith(prefixes)
-    )
+    leftovers = sorted(path.name for path in parent.iterdir() if path.name.startswith(prefixes))
     if leftovers:
         raise ValueError(
             f"dataset has an unfinished transaction; inspect it before reuse: {leftovers}"

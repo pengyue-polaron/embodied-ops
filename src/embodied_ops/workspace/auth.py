@@ -29,7 +29,9 @@ _SESSION_DURATION_S = 8 * 60 * 60
 _REMEMBER_DURATION_S = 7 * 24 * 60 * 60
 _REMEMBER_FILE = f"{AUTH_DIRECTORY}/remembered-sessions.json"
 _MAX_SESSIONS = 32
-_PUBLIC_ROUTES = frozenset({"/login", "/health", "/favicon.ico", "/favicon.svg", "/api/capabilities"})
+_PUBLIC_ROUTES = frozenset(
+    {"/login", "/health", "/favicon.ico", "/favicon.svg", "/api/capabilities"}
+)
 _PUBLIC_ASSET_PREFIXES = ("/assets/", "/workspace/assets/")
 
 

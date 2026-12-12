@@ -200,7 +200,8 @@ def filter_and_rank_grasps(
     candidates: Iterable[GraspCandidate],
     *,
     min_score: float = 0.0,
-    workspace_bounds: tuple[tuple[float, float], tuple[float, float], tuple[float, float]] | None = None,
+    workspace_bounds: tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+    | None = None,
     max_results: int | None = None,
 ) -> list[GraspCandidate]:
     """Filter grasp candidates by score and optional XYZ workspace bounds, sorted best-first."""
