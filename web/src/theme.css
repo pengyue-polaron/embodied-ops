@@ -636,7 +636,8 @@
 .runtime-alert-body { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }
 .runtime-alert-body svg { color: var(--destructive); flex: 0 0 auto; margin-top: 2px; }
 
-.skills-page { display: grid; gap: 12px; }
+.skills-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.skills-toolbar .row { flex-wrap: wrap; }
 .skill-image {
   position: relative;
   justify-self: center;
@@ -660,6 +661,19 @@
   gap: 10px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
+}
+.gripper-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.gripper-controls output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.gripper-controls input { flex: 1 1 140px; height: 32px; accent-color: var(--foreground); }
+@media (max-width: 540px) {
+  .gripper-controls .row { width: 100%; }
+  .gripper-controls button { flex: 1; min-height: 38px; }
 }
 .skills-grid {
   display: grid;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ArrowRight, Home, OctagonX, ParkingCircle, Play, RefreshCw, Video } from "lucide-react"
 import { CameraPipStrip } from "@/components/camera-pip"
 import { FormMessage, Status, type Confirm } from "@/components/feedback"
@@ -29,6 +29,7 @@ type SkillHealth = {
 }
 
 type GraspTarget = { frame_id: string; bbox_xyxy: Bbox }
+type SkillState = { arm?: { gripper_open_fraction?: number; monotonic_s: number } }
 type SkillResponse = { text: string; jpeg?: string; frameId?: string }
 
 function takesGraspTarget(skill: SkillSpecItem) {
@@ -175,7 +176,10 @@ export default function Skills({
   const { value: health, error: healthErr } = usePoll<SkillHealth>("/api/skills/health", 1000, active)
   const online = health?.ok === true
   const { value: catalog } = usePoll<SkillCatalogResponse>("/api/skills/catalog", 5000, active && online)
-  const { value: state } = usePoll<Record<string, unknown>>("/api/skills/state", 750, active && online)
+  const { value: state } = usePoll<SkillState>("/api/skills/state", 750, active && online)
+  const [gripFeedback, setGripFeedback] = useState<SkillState["arm"]>()
+  const [gripTarget, setGripTarget] = useState<number>()
+  const nextGrip = useRef<number | undefined>(undefined)
 
   const [selectedName, setSelectedName] = useState("")
   const [initializedSkill, setInitializedSkill] = useState("")
@@ -193,6 +197,17 @@ export default function Skills({
     Object.keys(telemetry?.cameras ?? {}).length > 0
 
   const skills = catalog?.skills ?? []
+  const gripper = skills.find((s) => {
+    const required = schemaRequired(s)
+    return s.name === "set_gripper" && required.size === 1 && required.has("open_frac")
+  })
+  const latestArm = gripFeedback && gripFeedback.monotonic_s > (state?.arm?.monotonic_s ?? 0)
+    ? gripFeedback : state?.arm
+  const measured = latestArm?.gripper_open_fraction
+  const gripPercent = gripTarget ?? (measured == null ? undefined : Math.round(measured * 100))
+  useEffect(() => {
+    return () => { nextGrip.current = undefined }
+  }, [active, online])
   const graspSkills = skills.filter(takesGraspTarget)
   const activeWf = normalizeWorkflow(telemetry?.workflow)
   const skillStarting = !!(
@@ -289,6 +304,7 @@ export default function Skills({
   async function invokeSkill(skillName: string, args: Record<string, unknown>, access: string) {
     if (
       access === "mutate" &&
+      skillName !== gripper?.name &&
       isReal &&
       !(await confirm({
         title: `Run ${skillName} on real robot`,
@@ -304,6 +320,10 @@ export default function Skills({
       timeoutMs: 120_000,
     })
     if (image_jpeg_b64 || skillName === "observe_scene" || access === "mutate") setTarget(undefined)
+    if (skillName === gripper?.name) {
+      setGripFeedback((result.state as SkillState | undefined)?.arm)
+      if (result.ok === false) throw new Error(String(result.detail || result.reason))
+    }
     setLastResult({
       text: JSON.stringify(result, null, 2),
       jpeg: typeof image_jpeg_b64 === "string" ? image_jpeg_b64 : undefined,
@@ -325,7 +345,27 @@ export default function Skills({
     })
   }
 
+  function setGripper(percent: number) {
+    if (!gripper) return
+    setGripTarget(percent)
+    // The skill server grants one motion at a time. Coalesce a drag to its latest value.
+    nextGrip.current = percent
+    void command.run(async () => {
+      try {
+        while (nextGrip.current !== undefined) {
+          const value = nextGrip.current
+          nextGrip.current = undefined
+          await invokeSkill(gripper.name, { open_frac: value / 100 }, gripper.access)
+        }
+      } finally {
+        nextGrip.current = undefined
+        setGripTarget(undefined)
+      }
+    })
+  }
+
   function handleStop() {
+    nextGrip.current = undefined
     void stop.run(async () => {
       const res = await json<Record<string, unknown>>("/api/skills/stop", {
         values: { reason: "workspace_stop" },
@@ -399,6 +439,31 @@ export default function Skills({
       </div>
 
       <FormMessage message={stop.message} />
+      {online && gripper && (
+        <fieldset
+          className="gripper-controls"
+          aria-label="Gripper"
+          disabled={stop.pending || (command.pending && gripTarget === undefined)}
+        >
+          <Label htmlFor="gripper-opening">Gripper</Label>
+          <output htmlFor="gripper-opening">{gripPercent == null ? "--" : gripPercent + "%"}</output>
+          <input
+            id="gripper-opening"
+            type="range"
+            min={0}
+            max={100}
+            value={gripPercent ?? 0}
+            onChange={(event) => setGripper(event.currentTarget.valueAsNumber)}
+          />
+          <div className="row">
+            {(["Close", "Half", "Open"] as const).map((label, i) => (
+              <Button key={label} size="sm" variant="secondary" onClick={() => setGripper(i * 50)}>
+                {label}
+              </Button>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {showCameras && (
         <CameraPipStrip
           capabilities={capabilities}
@@ -447,6 +512,7 @@ export default function Skills({
       )}
       {!online && <FormMessage message={skillServerMessage} />}
 
+      {online && <FormMessage message={command.message} />}
       {online && (
         <div className="skills-grid">
           <section className="workspace-section panel-card" aria-label="Registered skills">
@@ -615,7 +681,6 @@ export default function Skills({
                       <RefreshCw size={14} />Reset defaults
                     </Button>
                   </div>
-                  <FormMessage message={command.message} />
                 </div>
               </section>
             )}
